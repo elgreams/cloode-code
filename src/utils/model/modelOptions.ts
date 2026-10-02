@@ -10,6 +10,7 @@ import {
 import { getModelStrings } from './modelStrings.js'
 import {
   COST_TIER_3_15,
+  COST_TIER_4_20,
   COST_TIER_5_25,
   COST_TIER_10_50,
   COST_HAIKU_35,
@@ -190,6 +191,25 @@ function getFable5_1MOption(): ModelOption {
   }
 }
 
+function getOpus55Option(): ModelOption {
+  return {
+    value: getModelStrings().opus55,
+    label: 'Opus 5.5',
+    description: `Opus 5.5 · Newest frontier Opus · ${formatModelPricing(COST_TIER_4_20)}`,
+    descriptionForModel:
+      'Opus 5.5 - newest frontier Opus, best for long-running agentic coding and knowledge work',
+  }
+}
+
+function getOpus55_1MOption(): ModelOption {
+  return {
+    value: getModelStrings().opus55 + '[1m]',
+    label: 'Opus 5.5 (1M context)',
+    description: `Opus 5.5 for long sessions · ${formatModelPricing(COST_TIER_4_20)}`,
+    descriptionForModel: 'Opus 5.5 with 1M context window',
+  }
+}
+
 function getOpus48Option(): ModelOption {
   return {
     value: getModelStrings().opus48,
@@ -232,6 +252,8 @@ function getOpus47_1MOption(): ModelOption {
 function getFrontierModelOptions(): ModelOption[] {
   const opts: ModelOption[] = []
   const has1m = checkOpus1mAccess()
+  opts.push(getOpus55Option())
+  if (has1m) opts.push(getOpus55_1MOption())
   opts.push(getFable5Option())
   if (has1m) opts.push(getFable5_1MOption())
   opts.push(getOpus48Option())

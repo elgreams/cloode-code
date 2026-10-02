@@ -40,6 +40,7 @@ export function modelSupportsEffort(model: string): boolean {
     m.includes('opus-4-6') ||
     m.includes('opus-4-7') ||
     m.includes('opus-4-8') ||
+    m.includes('opus-5-5') ||
     m.includes('sonnet-4-6') ||
     m.includes('fable')
   ) {
@@ -76,6 +77,7 @@ export function modelSupportsMaxEffort(model: string): boolean {
     m.includes('opus-4-6') ||
     m.includes('opus-4-7') ||
     m.includes('opus-4-8') ||
+    m.includes('opus-5-5') ||
     m.includes('fable')
   ) {
     return true
