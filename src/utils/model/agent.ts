@@ -7,6 +7,7 @@ import {
   getRuntimeMainLoopModel,
   parseUserSpecifiedModel,
 } from './model.js'
+import { getModelStrings } from './modelStrings.js'
 import { getAPIProvider } from './providers.js'
 import { getGlobalConfig } from '../config.js'
 
@@ -69,8 +70,20 @@ export function getAgentModel(
     return resolvedModel
   }
 
+  // Subagents asking for Opus get Opus 5.5 rather than the 'opus' alias
+  // default. If the parent is already on 5.5, keep its exact string so
+  // [1m] and Bedrock region prefixes carry over.
+  const resolveOpusForSubagent = (spec: string): string | undefined => {
+    if (spec.toLowerCase() !== 'opus') return undefined
+    if (process.env.ANTHROPIC_DEFAULT_OPUS_MODEL) return undefined
+    if (getCanonicalName(parentModel) === 'claude-opus-5-5') return parentModel
+    return applyParentRegionPrefix(getModelStrings().opus55, spec)
+  }
+
   // Prioritize tool-specified model if provided
   if (toolSpecifiedModel) {
+    const opus = resolveOpusForSubagent(toolSpecifiedModel)
+    if (opus) return opus
     if (aliasMatchesParentTier(toolSpecifiedModel, parentModel)) {
       return parentModel
     }
@@ -90,6 +103,8 @@ export function getAgentModel(
     })
   }
 
+  const opus = resolveOpusForSubagent(agentModelWithExp)
+  if (opus) return opus
   if (aliasMatchesParentTier(agentModelWithExp, parentModel)) {
     return parentModel
   }
