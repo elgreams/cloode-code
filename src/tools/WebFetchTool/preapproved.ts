@@ -92,7 +92,9 @@ export const PREAPPROVED_HOSTS = new Set([
   // Data Science & Machine Learning
   'keras.io', // Keras
   'spark.apache.org', // Apache Spark
-  'huggingface.co', // Hugging Face
+  // Docs only: bare huggingface.co let attacker-owned repos act as an
+  // exfiltration channel via download counters (CVE-2026-54316).
+  'huggingface.co/docs', // Hugging Face
   'www.kaggle.com', // Kaggle
 
   // Databases

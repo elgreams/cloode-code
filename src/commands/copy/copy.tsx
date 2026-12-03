@@ -1,5 +1,5 @@
 import { c as _c } from "react/compiler-runtime";
-import { mkdir, writeFile } from 'fs/promises';
+import { mkdtemp, unlink, writeFile } from 'fs/promises';
 import { marked, type Tokens } from 'marked';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -20,7 +20,6 @@ import type { AssistantMessage, Message } from '../../types/message.js';
 import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js';
 import { extractTextContent, stripPromptXMLTags } from '../../utils/messages.js';
 import { countCharInString } from '../../utils/stringUtils.js';
-const COPY_DIR = join(tmpdir(), 'claude');
 const RESPONSE_FILENAME = 'response.md';
 const MAX_LOOKBACK = 20;
 type CodeBlock = {
@@ -70,12 +69,23 @@ export function fileExtension(lang: string | undefined): string {
   }
   return '.txt';
 }
+// Per-session private dir (0700, random name) so other local users can't read
+// responses or pre-plant a symlink at a predictable path (CVE-2026-46406).
+let copyDir: Promise<string> | undefined;
+function getCopyDir(): Promise<string> {
+  copyDir ??= mkdtemp(join(tmpdir(), 'claude-copy-'));
+  return copyDir;
+}
 async function writeToFile(text: string, filename: string): Promise<string> {
-  const filePath = join(COPY_DIR, filename);
-  await mkdir(COPY_DIR, {
-    recursive: true
+  const filePath = join(await getCopyDir(), filename);
+  // 'wx' refuses to follow or overwrite anything already at the path; on a
+  // repeat copy within the session, unlink our own file first.
+  await unlink(filePath).catch(() => {});
+  await writeFile(filePath, text, {
+    encoding: 'utf-8',
+    mode: 0o600,
+    flag: 'wx'
   });
-  await writeFile(filePath, text, 'utf-8');
   return filePath;
 }
 async function copyOrWriteToFile(text: string, filename: string): Promise<string> {

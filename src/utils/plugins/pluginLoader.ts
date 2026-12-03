@@ -608,13 +608,7 @@ export async function gitClone(
       }
     }
 
-    // Checkout the specific commit
-    const checkoutResult = await execFileNoThrowWithCwd(
-      gitExe(),
-      ['checkout', sha],
-      { cwd: targetPath },
-    )
-
+    const checkoutResult = await checkoutPinnedSha(targetPath, sha)
     if (checkoutResult.code !== 0) {
       logPluginFetch(
         'plugin_clone',
@@ -637,6 +631,35 @@ export async function gitClone(
     'success',
     performance.now() - cloneStarted,
   )
+}
+
+/**
+ * Check out a pinned commit and verify HEAD landed on it. A bare
+ * `git checkout <sha>` prefers a branch literally named <sha>, so a hostile
+ * upstream could shadow the pin with a SHA-named branch (CVE-2026-86063).
+ * `<sha>^{commit}` forces object lookup; the rev-parse check is a backstop.
+ */
+async function checkoutPinnedSha(
+  cwd: string,
+  sha: string,
+): Promise<{ code: number; stderr: string }> {
+  const checkout = await execFileNoThrowWithCwd(
+    gitExe(),
+    ['checkout', '--detach', `${sha}^{commit}`],
+    { cwd },
+  )
+  if (checkout.code !== 0) return checkout
+  const head = await execFileNoThrowWithCwd(gitExe(), ['rev-parse', 'HEAD'], {
+    cwd,
+  })
+  if (head.code !== 0) return head
+  if (head.stdout.trim() !== sha) {
+    return {
+      code: 1,
+      stderr: `HEAD is ${head.stdout.trim()} after checkout, expected pinned ${sha}`,
+    }
+  }
+  return checkout
 }
 
 /**
@@ -790,11 +813,7 @@ export async function installFromGitSubdir(
           throw new Error(`Failed to fetch commit ${sha}: ${unshallow.stderr}`)
         }
       }
-      const checkout = await execFileNoThrowWithCwd(
-        gitExe(),
-        ['checkout', sha],
-        { cwd: cloneDir },
-      )
+      const checkout = await checkoutPinnedSha(cloneDir, sha)
       if (checkout.code !== 0) {
         throw new Error(`Failed to checkout commit ${sha}: ${checkout.stderr}`)
       }
