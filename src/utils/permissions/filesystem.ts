@@ -1202,6 +1202,26 @@ export function checkReadPermissionForTool(
  *   re-derived internally for error messages and internal-path checks, so a
  *   stale value would silently check deny rules for the wrong path.
  */
+// Resolved targets (symlink chain + realpath) seen when a write was
+// permission-checked, keyed by absolute path. The write tools re-resolve
+// synchronously right before writing and refuse if anything new appeared, so
+// swapping a file or parent dir for a symlink after approval can't redirect
+// the write outside the workspace (CVE-2026-103435, CVE-2026-88968).
+const approvedWriteTargets = new Map<string, Set<string>>()
+
+export function assertWriteTargetUnchanged(absolutePath: string): void {
+  const approved = approvedWriteTargets.get(absolutePath)
+  if (!approved) return
+  approvedWriteTargets.delete(absolutePath)
+  for (const p of getPathsForPermissionCheck(absolutePath)) {
+    if (!approved.has(p)) {
+      throw new Error(
+        `Refusing to write ${absolutePath}: it now resolves to ${p}, which was not checked when permission was granted (path changed to a symlink?).`,
+      )
+    }
+  }
+}
+
 export function checkWritePermissionForTool<Input extends AnyObject>(
   tool: Tool<Input>,
   input: z.infer<Input>,
@@ -1219,6 +1239,7 @@ export function checkWritePermissionForTool<Input extends AnyObject>(
   // 1. Check for deny rules - check both the original path and resolved symlink path
   const pathsToCheck =
     precomputedPathsToCheck ?? getPathsForPermissionCheck(path)
+  approvedWriteTargets.set(expandPath(path), new Set(pathsToCheck))
   for (const pathToCheck of pathsToCheck) {
     const denyRule = matchingRuleForInput(
       pathToCheck,

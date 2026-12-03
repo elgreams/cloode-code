@@ -3,15 +3,17 @@ import chalk from 'chalk'
 import { spawnSync } from 'child_process'
 import {
   copyFile,
+  lstat,
   mkdir,
   readdir,
   readFile,
+  realpath,
   stat,
   symlink,
   utimes,
 } from 'fs/promises'
 import ignore from 'ignore'
-import { basename, dirname, join } from 'path'
+import { basename, dirname, join, sep } from 'path'
 import { saveCurrentProjectConfig } from './config.js'
 import { getCwd } from './cwd.js'
 import { logForDebugging } from './debug.js'
@@ -76,6 +78,13 @@ export function validateWorktreeSlug(slug: string): void {
     if (segment === '.' || segment === '..') {
       throw new Error(
         `Invalid worktree name "${slug}": must not contain "." or ".." path segments`,
+      )
+    }
+    // A worktree (or nested dir) named ".git" confuses git's repository
+    // discovery and was the entry point for a sandbox escape (CVE-2026-55607).
+    if (segment.toLowerCase() === '.git') {
+      throw new Error(
+        `Invalid worktree name "${slug}": must not contain a ".git" path segment`,
       )
     }
     if (!VALID_WORKTREE_SLUG_SEGMENT.test(segment)) {
@@ -227,6 +236,43 @@ function worktreePathFor(repoRoot: string, slug: string): string {
 }
 
 /**
+ * A cloned repo controls the contents of `.claude/worktrees/`. If any
+ * component of the worktree path is a symlink, resuming would chdir (and run
+ * git with fsmonitor/hooks) somewhere outside the repo (CVE-2026-55607).
+ * Require every existing component under the repo root to be a real
+ * directory, and the resolved path to stay under the resolved repo root.
+ */
+async function assertWorktreePathContained(
+  repoRoot: string,
+  worktreePath: string,
+): Promise<void> {
+  const parts = [join(repoRoot, '.claude'), worktreesDir(repoRoot), worktreePath]
+  for (const p of parts) {
+    let st
+    try {
+      st = await lstat(p)
+    } catch (e) {
+      if (getErrnoCode(e) === 'ENOENT') return
+      throw e
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error(
+        `Refusing to use worktree path ${p}: it is a symlink or not a directory`,
+      )
+    }
+  }
+  const [realRoot, realWt] = await Promise.all([
+    realpath(repoRoot),
+    realpath(worktreePath),
+  ])
+  if (!realWt.startsWith(realRoot + sep)) {
+    throw new Error(
+      `Refusing to use worktree path ${worktreePath}: resolves outside the repository`,
+    )
+  }
+}
+
+/**
  * Creates a new git worktree for the given slug, or resumes it if it already exists.
  * Named worktrees reuse the same path across invocations, so the existence check
  * prevents unconditionally running `git fetch` (which can hang waiting for credentials)
@@ -239,6 +285,8 @@ async function getOrCreateWorktree(
 ): Promise<WorktreeCreateResult> {
   const worktreePath = worktreePathFor(repoRoot, slug)
   const worktreeBranch = worktreeBranchName(slug)
+
+  await assertWorktreePathContained(repoRoot, worktreePath)
 
   // Fast resume path: if the worktree already exists skip fetch and creation.
   // Read the .git pointer file directly (no subprocess, no upward walk) — a

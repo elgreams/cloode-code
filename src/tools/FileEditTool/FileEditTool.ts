@@ -43,6 +43,7 @@ import {
 import { logError } from '../../utils/log.js'
 import { expandPath } from '../../utils/path.js'
 import {
+  assertWriteTargetUnchanged,
   checkWritePermissionForTool,
   matchingRuleForInput,
 } from '../../utils/permissions/filesystem.js'
@@ -488,6 +489,7 @@ export const FileEditTool = buildTool({
     })
 
     // 5. Write to disk
+    assertWriteTargetUnchanged(absoluteFilePath)
     writeTextContent(absoluteFilePath, updatedFile, encoding, endings)
 
     // Notify LSP servers about file modification (didChange) and save (didSave)
