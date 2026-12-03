@@ -150,9 +150,12 @@ const externals = [
 const defines = {
   'process.env.USER_TYPE': JSON.stringify('external'),
   'process.env.CLAUDE_CODE_FORCE_FULL_LOGO': JSON.stringify('true'),
-  ...(dev
-    ? { 'process.env.NODE_ENV': JSON.stringify('development') }
-    : {}),
+  // Always production, dev builds included: with NODE_ENV unset or
+  // 'development', React's dev reconciler is bundled and it calls
+  // performance.measure() on every render without ever clearing the entries
+  // (~750 MB/hour of growth in long sessions). Dev-build app behavior keys off
+  // CLAUDE_CODE_EXPERIMENTAL_BUILD instead.
+  'process.env.NODE_ENV': JSON.stringify('production'),
   ...(dev
     ? {
         'process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD': JSON.stringify('true'),
@@ -185,6 +188,9 @@ const cmd = [
   '--outfile',
   outfile,
   '--minify',
+  // Makes the bundler use the production JSX transform (jsx, not jsxDEV) to
+  // match the production React selected by the NODE_ENV define.
+  '--production',
   // Skip bytecode for any Windows output — cross-compiled (--target=windows)
   // or a native Windows host build (what install.ps1 runs). Bytecode is
   // unreliable for Windows targets.

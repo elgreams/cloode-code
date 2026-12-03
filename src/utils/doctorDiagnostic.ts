@@ -84,7 +84,7 @@ function getNormalizedPaths(): [invokedPath: string, execPath: string] {
 }
 
 export async function getCurrentInstallationType(): Promise<InstallationType> {
-  if (process.env.NODE_ENV === 'development') {
+  if (process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD === 'true') {
     return 'development'
   }
 
@@ -148,7 +148,7 @@ export async function getCurrentInstallationType(): Promise<InstallationType> {
 }
 
 async function getInstallationPath(): Promise<string> {
-  if (process.env.NODE_ENV === 'development') {
+  if (process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD === 'true') {
     return getCwd()
   }
 

@@ -69,7 +69,7 @@ export function initializeWarningHandler(): void {
   // Check development mode directly to avoid async call in init
   // This preserves the same logic as getCurrentInstallationType() without async
   const isDevelopment =
-    process.env.NODE_ENV === 'development' || isRunningFromBuildDirectory()
+    process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD === 'true' || isRunningFromBuildDirectory()
   if (!isDevelopment) {
     process.removeAllListeners('warning')
   }

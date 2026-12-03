@@ -34,7 +34,7 @@ const SLOW_OPERATION_THRESHOLD_MS = (() => {
       return parsed
     }
   }
-  if (process.env.NODE_ENV === 'development') {
+  if (process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD === 'true') {
     return 20
   }
   if (process.env.USER_TYPE === 'ant') {

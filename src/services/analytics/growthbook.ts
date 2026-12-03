@@ -974,7 +974,7 @@ export function refreshGrowthBookAfterAuthChange(): void {
         reinitializingPromise = null
       })
   } catch (error) {
-    if (process.env.NODE_ENV === 'development') {
+    if (process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD === 'true') {
       throw error
     }
     logError(toError(error))
@@ -1070,7 +1070,7 @@ export async function refreshGrowthBookFeatures(): Promise<void> {
       refreshed.emit()
     }
   } catch (error) {
-    if (process.env.NODE_ENV === 'development') {
+    if (process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD === 'true') {
       throw error
     }
     logError(toError(error))

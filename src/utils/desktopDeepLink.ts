@@ -11,7 +11,7 @@ import { gte as semverGte } from './semver.js'
 const MIN_DESKTOP_VERSION = '1.1.2396'
 
 function isDevMode(): boolean {
-  if ((process.env.NODE_ENV as string) === 'development') {
+  if (process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD === 'true') {
     return true
   }
 
