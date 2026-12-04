@@ -3,7 +3,7 @@ import { CONTEXT_1M_BETA_HEADER } from '../constants/betas.js'
 import { getGlobalConfig } from './config.js'
 import { isEnvTruthy } from './envUtils.js'
 import { getCanonicalName } from './model/model.js'
-import { getModelCapability } from './model/modelCapabilities.js'
+import { getRegistryModel } from './model/modelRegistry.js'
 
 // Model context window size (200k tokens for all models right now)
 export const MODEL_CONTEXT_WINDOW_DEFAULT = 200_000
@@ -44,6 +44,8 @@ export function modelSupports1M(model: string): boolean {
   if (is1mContextDisabled()) {
     return false
   }
+  const reg = getRegistryModel(model)
+  if (reg?.maxInputTokens) return reg.maxInputTokens >= 1_000_000
   const canonical = getCanonicalName(model)
   return (
     canonical.includes('claude-sonnet-4') ||
@@ -78,15 +80,11 @@ export function getContextWindowForModel(
     return 1_000_000
   }
 
-  const cap = getModelCapability(model)
-  if (cap?.max_input_tokens && cap.max_input_tokens >= 100_000) {
-    if (
-      cap.max_input_tokens > MODEL_CONTEXT_WINDOW_DEFAULT &&
-      is1mContextDisabled()
-    ) {
-      return MODEL_CONTEXT_WINDOW_DEFAULT
-    }
-    return cap.max_input_tokens
+  // Registry max_input_tokens is the ceiling, not what we get by default:
+  // >200k windows still need the 1M beta / [1m] opt-in (handled above/below).
+  const maxInput = getRegistryModel(model)?.maxInputTokens
+  if (maxInput && maxInput >= 100_000 && maxInput <= MODEL_CONTEXT_WINDOW_DEFAULT) {
+    return maxInput
   }
 
   if (betas?.includes(CONTEXT_1M_BETA_HEADER) && modelSupports1M(model)) {
@@ -207,9 +205,10 @@ export function getModelMaxOutputTokens(model: string): {
     upperLimit = MAX_OUTPUT_TOKENS_UPPER_LIMIT
   }
 
-  const cap = getModelCapability(model)
-  if (cap?.max_tokens && cap.max_tokens >= 4_096) {
-    upperLimit = cap.max_tokens
+  const reg = getRegistryModel(model)
+  if (reg?.maxOutputTokens && reg.maxOutputTokens >= 4_096) {
+    upperLimit = reg.maxOutputTokens
+    if (reg.defaultOutputTokens) defaultTokens = reg.defaultOutputTokens
     defaultTokens = Math.min(defaultTokens, upperLimit)
   }
 
