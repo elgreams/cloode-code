@@ -40,6 +40,11 @@ import { getGlobalConfig } from '../config.js'
 import { CODEX_MODELS } from '../../services/api/codex-fetch-adapter.js'
 import { listOpenAICompatModels } from '../../services/api/openai-compat/registry.js'
 import { getResolvedCodexModelIds } from './codexModels.js'
+import {
+  getNewestModelInLine,
+  getRegistryModel,
+  listRegistryPickerModels,
+} from './modelRegistry.js'
 
 // @[MODEL LAUNCH]: Update all the available and default model option strings below.
 
@@ -404,7 +409,7 @@ function getOpusPlanOption(): ModelOption {
   return {
     value: 'opusplan',
     label: 'Opus Plan Mode',
-    description: 'Use Opus 4.6 in plan mode, Sonnet 4.6 otherwise',
+    description: `Use ${renderDefaultModelSetting('opusplan').replace(' in plan mode, else ', ' in plan mode, ')} otherwise`,
   }
 }
 
@@ -436,13 +441,13 @@ function getModelOptionsBase(fastMode = false): ModelOption[] {
     return [getDefaultOptionForUser(), ...getCodexModelOptions()]
   }
 
-  const options = getClaudeModelOptions(fastMode)
+  const registryOptions = getRegistryModelOptions(fastMode)
+  const options = registryOptions ?? getClaudeModelOptions(fastMode)
 
-  // Surface the newest frontier Claude models (Fable 5, Opus 4.8/4.7) on
-  // first-party menus so everything the account can use is visible. Gated to
-  // firstParty since 3P providers (Bedrock/Vertex) may not serve them yet.
-  // Default stays Opus 4.6.
-  if (getAPIProvider() === 'firstParty') {
+  // Without registry data, surface the hardcoded frontier models on
+  // first-party menus. Gated to firstParty since 3P providers (Bedrock/Vertex)
+  // may not serve them yet.
+  if (!registryOptions && getAPIProvider() === 'firstParty') {
     options.push(...getFrontierModelOptions())
   }
 
@@ -454,6 +459,46 @@ function getModelOptionsBase(fastMode = false): ModelOption[] {
     options.push(...getCodexModelOptions())
   }
 
+  return options
+}
+
+/**
+ * First-party picker built from the live model registry: catalog order (main
+ * section, then overflow), then any other models /v1/models lists. The newest
+ * model of each line is offered under its alias (opus/sonnet/haiku/fable) so
+ * the choice follows future releases; older models are pinned by id. Returns
+ * undefined when the registry has no data so callers use the built-in lists.
+ */
+function getRegistryModelOptions(fastMode = false): ModelOption[] | undefined {
+  if (getAPIProvider() !== 'firstParty') return undefined
+  const models = listRegistryPickerModels()
+  if (models.length === 0) return undefined
+
+  const options: ModelOption[] = [getDefaultOptionForUser(fastMode)]
+  for (const m of models) {
+    const name = m.name ?? m.displayName?.replace(/^Claude\s+/i, '') ?? m.id
+    const isNewest = !!m.line && getNewestModelInLine(m.line) === m.id
+    const base = isNewest ? m.line! : m.id
+    const details = [m.description, m.badge].filter(Boolean).join(' · ')
+    options.push({
+      value: base,
+      label: name,
+      description: details ? `${name} · ${details}` : name,
+      descriptionForModel: `${name}${m.description ? ` - ${m.description}` : ''} (${m.id})`,
+    })
+    const supports1m =
+      (m.maxInputTokens ?? 0) >= 1_000_000 &&
+      m.section === 'main' &&
+      (m.line === 'sonnet' ? checkSonnet1mAccess() : checkOpus1mAccess())
+    if (supports1m) {
+      options.push({
+        value: `${base}[1m]`,
+        label: `${name} (1M context)`,
+        description: `${name} for long sessions${m.badge ? ` · ${m.badge}` : ''}`,
+        descriptionForModel: `${name} with 1M context window (${m.id})`,
+      })
+    }
+  }
   return options
 }
 
@@ -579,6 +624,19 @@ function getModelFamilyInfo(
   model: string,
 ): { alias: string; currentVersionName: string; outdated: boolean } | null {
   const canonical = getCanonicalName(model)
+
+  const line = getRegistryModel(model)?.line
+  const newest = line ? getNewestModelInLine(line) : undefined
+  if (line && newest) {
+    const currentName = getMarketingNameForModel(newest)
+    if (currentName) {
+      return {
+        alias: line.charAt(0).toUpperCase() + line.slice(1),
+        currentVersionName: currentName,
+        outdated: isOlderModelVersion(canonical, getCanonicalName(newest)),
+      }
+    }
+  }
 
   // Sonnet family
   if (
