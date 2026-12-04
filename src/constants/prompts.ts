@@ -719,25 +719,22 @@ export async function computeSimpleEnvInfo(
 }
 
 // @[MODEL LAUNCH]: Add a knowledge cutoff date for the new model.
+// The API doesn't expose cutoffs, so models not listed here omit the line
+// (exact match, so e.g. a new claude-opus-4-8 isn't given claude-opus-4's date).
+const KNOWLEDGE_CUTOFFS: Record<string, string> = {
+  'claude-opus-5-5': 'June 2026',
+  'claude-sonnet-4-6': 'August 2025',
+  'claude-opus-4-6': 'May 2025',
+  'claude-opus-4-5': 'May 2025',
+  'claude-haiku-4-5': 'February 2025',
+  'claude-sonnet-4-5': 'January 2025',
+  'claude-opus-4-1': 'January 2025',
+  'claude-opus-4': 'January 2025',
+  'claude-sonnet-4': 'January 2025',
+}
+
 function getKnowledgeCutoff(modelId: string): string | null {
-  const canonical = getCanonicalName(modelId)
-  if (canonical.includes('claude-opus-5-5')) {
-    return 'June 2026'
-  } else if (canonical.includes('claude-sonnet-4-6')) {
-    return 'August 2025'
-  } else if (canonical.includes('claude-opus-4-6')) {
-    return 'May 2025'
-  } else if (canonical.includes('claude-opus-4-5')) {
-    return 'May 2025'
-  } else if (canonical.includes('claude-haiku-4')) {
-    return 'February 2025'
-  } else if (
-    canonical.includes('claude-opus-4') ||
-    canonical.includes('claude-sonnet-4')
-  ) {
-    return 'January 2025'
-  }
-  return null
+  return KNOWLEDGE_CUTOFFS[getCanonicalName(modelId)] ?? null
 }
 
 export function getUnameSR(): string {

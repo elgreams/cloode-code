@@ -15,6 +15,7 @@ import { getRemoteUrlForDir, resolveGitDir } from './git/gitFilesystem.js'
 import { findGitRoot, gitExe } from './git.js'
 import { logError } from './log.js'
 import { getCanonicalName, type ModelName } from './model/model.js'
+import { getRegistryModel } from './model/modelRegistry.js'
 import { sequential } from './sequential.js'
 
 /**
@@ -152,6 +153,8 @@ export function sanitizeSurfaceKey(surfaceKey: string): string {
  * Maps internal variants to their public names based on model family.
  */
 export function sanitizeModelName(shortName: string): string {
+  // Models the public API lists are public; use their canonical id.
+  if (getRegistryModel(shortName)) return getCanonicalName(shortName)
   // Map internal variants to public equivalents based on model family
   if (shortName.includes('opus-5-5')) return 'claude-opus-5-5'
   if (shortName.includes('opus-4-6')) return 'claude-opus-4-6'
