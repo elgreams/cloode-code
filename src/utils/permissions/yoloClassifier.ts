@@ -32,6 +32,7 @@ import { getAuxModel, getMainLoopModel } from '../model/model.js'
 import { getAutoModeConfig } from '../settings/settings.js'
 import { sideQuery } from '../sideQuery.js'
 import { jsonStringify } from '../slowOperations.js'
+import { modelRejectsDisabledThinking } from '../thinking.js'
 import { tokenCountWithEstimation } from '../tokens.js'
 import {
   getBashPromptAllowDescriptions,
@@ -684,8 +685,9 @@ function getClassifierThinkingConfig(
   model: string,
 ): [false | undefined, number] {
   if (
-    process.env.USER_TYPE === 'ant' &&
-    resolveAntModel(model)?.alwaysOnThinking
+    (process.env.USER_TYPE === 'ant' &&
+      resolveAntModel(model)?.alwaysOnThinking) ||
+    modelRejectsDisabledThinking(model)
   ) {
     return [undefined, 2048]
   }

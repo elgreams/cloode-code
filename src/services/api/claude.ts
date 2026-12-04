@@ -181,6 +181,7 @@ import { calculateUSDCost } from 'src/utils/modelCost.js'
 import { endQueryProfile, queryCheckpoint } from 'src/utils/queryProfiler.js'
 import {
   modelSupportsAdaptiveThinking,
+  modelSupportsBudgetThinking,
   modelSupportsThinking,
   type ThinkingConfig,
 } from 'src/utils/thinking.js'
@@ -452,8 +453,8 @@ function configureEffortParams(
   if (effortValue === undefined) {
     betas.push(EFFORT_BETA_HEADER)
   } else if (typeof effortValue === 'string') {
-    // Send string effort level as is
-    outputConfig.effort = effortValue
+    // Send string effort level as is. The SDK type predates 'xhigh'.
+    outputConfig.effort = effortValue as NonNullable<BetaOutputConfig['effort']>
     betas.push(EFFORT_BETA_HEADER)
   } else if (process.env.USER_TYPE === 'ant') {
     // Numeric effort override - ant-only (uses anthropic_internal)
@@ -1604,8 +1605,9 @@ async function* queryModel(
     // setting that can greatly affect model quality and bashing.
     if (hasThinking && modelSupportsThinking(options.model)) {
       if (
-        !isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING) &&
-        modelSupportsAdaptiveThinking(options.model)
+        modelSupportsAdaptiveThinking(options.model) &&
+        (!isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING) ||
+          !modelSupportsBudgetThinking(options.model))
       ) {
         // For models that support adaptive thinking, always use adaptive
         // thinking without a budget.

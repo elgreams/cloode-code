@@ -7,6 +7,7 @@ import { getAPIProvider } from './model/providers.js'
 import { get3PModelCapabilityOverride } from './model/modelSupportOverrides.js'
 import { isOpenAICompatModel } from '../services/api/openai-compat/registry.js'
 import { isEnvTruthy } from './envUtils.js'
+import { getRegistryModel } from './model/modelRegistry.js'
 import type { EffortLevel } from 'src/entrypoints/sdk/runtimeTypes.js'
 
 export type { EffortLevel }
@@ -15,8 +16,42 @@ export const EFFORT_LEVELS = [
   'low',
   'medium',
   'high',
+  'xhigh',
   'max',
 ] as const satisfies readonly EffortLevel[]
+
+/**
+ * Effort levels the model accepts, in ascending order. Uses the live model
+ * registry when it knows the model ([] = no effort parameter); otherwise the
+ * built-in allowlists below.
+ */
+export function getModelEffortLevels(model: string): EffortLevel[] {
+  const fromRegistry = getRegistryModel(model)?.effortLevels
+  if (fromRegistry && !isOpenAICompatModel(model)) {
+    return EFFORT_LEVELS.filter(l => fromRegistry.includes(l))
+  }
+  if (!modelSupportsEffort(model)) return []
+  return modelSupportsMaxEffort(model)
+    ? ['low', 'medium', 'high', 'max']
+    : ['low', 'medium', 'high']
+}
+
+/**
+ * Clamp a requested level to the highest level the model supports that does
+ * not exceed it (e.g. max → xhigh → high).
+ */
+export function clampEffortLevelForModel(
+  model: string,
+  level: EffortLevel,
+): EffortLevel {
+  const supported = getModelEffortLevels(model)
+  if (supported.length === 0 || supported.includes(level)) return level
+  const rank = EFFORT_LEVELS.indexOf(level)
+  for (let i = rank - 1; i >= 0; i--) {
+    if (supported.includes(EFFORT_LEVELS[i]!)) return EFFORT_LEVELS[i]!
+  }
+  return supported[0]!
+}
 
 export type EffortValue = EffortLevel | number
 
@@ -34,6 +69,10 @@ export function modelSupportsEffort(model: string): boolean {
   const supported3P = get3PModelCapabilityOverride(model, 'effort')
   if (supported3P !== undefined) {
     return supported3P
+  }
+  const fromRegistry = getRegistryModel(model)?.effortLevels
+  if (fromRegistry) {
+    return fromRegistry.length > 0
   }
   // Supported by a subset of Claude 4 models (Opus 4.6+, Sonnet 4.6, Fable 5)
   if (
@@ -70,6 +109,10 @@ export function modelSupportsMaxEffort(model: string): boolean {
   const supported3P = get3PModelCapabilityOverride(model, 'max_effort')
   if (supported3P !== undefined) {
     return supported3P
+  }
+  const fromRegistry = getRegistryModel(model)?.effortLevels
+  if (fromRegistry) {
+    return fromRegistry.includes('max')
   }
   // 'max' effort: Opus 4.6+ and Fable 5 (per API docs).
   const m = model.toLowerCase()
@@ -119,7 +162,12 @@ export function parseEffortValue(value: unknown): EffortValue | undefined {
 export function toPersistableEffort(
   value: EffortValue | undefined,
 ): EffortLevel | undefined {
-  if (value === 'low' || value === 'medium' || value === 'high') {
+  if (
+    value === 'low' ||
+    value === 'medium' ||
+    value === 'high' ||
+    value === 'xhigh'
+  ) {
     return value
   }
   if (value === 'max' && process.env.USER_TYPE === 'ant') {
@@ -183,9 +231,10 @@ export function resolveAppliedEffort(
   }
   const resolved =
     envOverride ?? appStateEffortValue ?? getDefaultEffortForModel(model)
-  // API rejects 'max' on non-Opus-4.6 models — downgrade to 'high'.
-  if (resolved === 'max' && !modelSupportsMaxEffort(model)) {
-    return 'high'
+  // The API rejects levels the model doesn't offer — clamp down
+  // (max → xhigh → high).
+  if (typeof resolved === 'string' && isEffortLevel(resolved)) {
+    return clampEffortLevelForModel(model, resolved)
   }
   return resolved
 }
@@ -253,8 +302,10 @@ export function getEffortLevelDescription(level: EffortLevel): string {
       return 'Balanced approach with standard implementation and testing'
     case 'high':
       return 'Comprehensive implementation with extensive testing and documentation'
+    case 'xhigh':
+      return 'Extended reasoning for hard, long-running tasks'
     case 'max':
-      return 'Maximum capability with deepest reasoning (Opus 4.6 only)'
+      return 'Maximum capability with deepest reasoning'
   }
 }
 
@@ -327,6 +378,12 @@ export function getDefaultEffortForModel(
   // IMPORTANT: Do not change the default effort level without notifying
   // the model launch DRI and research. Default effort is a sensitive setting
   // that can greatly affect model quality and bashing.
+
+  // The model catalog's default_effort is what the official client uses.
+  const catalogDefault = getRegistryModel(model)?.defaultEffort
+  if (catalogDefault && isEffortLevel(catalogDefault)) {
+    return clampEffortLevelForModel(model, catalogDefault)
+  }
 
   // Default effort on Opus 4.6 to medium for Pro.
   // Max/Team also get medium when the tengu_grey_step2 config is enabled.

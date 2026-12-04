@@ -17,6 +17,10 @@ import { getAnthropicClient } from '../services/api/client.js'
 import { getModelBetas, modelSupportsStructuredOutputs } from './betas.js'
 import { computeFingerprint } from './fingerprint.js'
 import { getReportedClientVersion } from './model/clientVersion.js'
+import {
+  modelRejectsDisabledThinking,
+  modelSupportsBudgetThinking,
+} from './thinking.js'
 import { normalizeModelStringForAPI } from './model/model.js'
 
 type MessageParam = Anthropic.MessageParam
@@ -169,8 +173,12 @@ export async function sideQuery(opts: SideQueryOptions): Promise<BetaMessage> {
 
   let thinkingConfig: BetaThinkingConfigParam | undefined
   if (thinking === false) {
-    thinkingConfig = { type: 'disabled' }
-  } else if (thinking !== undefined) {
+    // Adaptive-only models 400 on `disabled`; omitting the param is the
+    // closest equivalent (callers needing headroom pad max_tokens).
+    if (!modelRejectsDisabledThinking(model)) {
+      thinkingConfig = { type: 'disabled' }
+    }
+  } else if (thinking !== undefined && modelSupportsBudgetThinking(model)) {
     thinkingConfig = {
       type: 'enabled',
       budget_tokens: Math.min(thinking, max_tokens - 1),

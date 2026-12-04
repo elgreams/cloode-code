@@ -4,6 +4,7 @@ import { feature } from 'bun:bundle'
 import { getFeatureValue_CACHED_MAY_BE_STALE } from '../services/analytics/growthbook.js'
 import { getCanonicalName } from './model/model.js'
 import { get3PModelCapabilityOverride } from './model/modelSupportOverrides.js'
+import { getRegistryModel } from './model/modelRegistry.js'
 import { isOpenAICompatModel } from '../services/api/openai-compat/registry.js'
 import { getAPIProvider } from './model/providers.js'
 import { getSettingsWithErrors } from './settings/settings.js'
@@ -97,6 +98,10 @@ export function modelSupportsThinking(model: string): boolean {
   if (supported3P !== undefined) {
     return supported3P
   }
+  const fromRegistry = getRegistryModel(model)?.thinkingSupported
+  if (fromRegistry !== undefined) {
+    return fromRegistry
+  }
   if (process.env.USER_TYPE === 'ant') {
     if (resolveAntModel(model.toLowerCase())) {
       return true
@@ -122,6 +127,10 @@ export function modelSupportsAdaptiveThinking(model: string): boolean {
   const supported3P = get3PModelCapabilityOverride(model, 'adaptive_thinking')
   if (supported3P !== undefined) {
     return supported3P
+  }
+  const types = getRegistryModel(model)?.thinkingTypes
+  if (types) {
+    return types.includes('adaptive')
   }
   const canonical = getCanonicalName(model)
   // Supported by a subset of Claude 4 models. Opus 4.7/4.8 and Fable 5 are
@@ -158,6 +167,27 @@ export function modelSupportsAdaptiveThinking(model: string): boolean {
   // for their model strings.
   const provider = getAPIProvider()
   return provider === 'firstParty' || provider === 'foundry'
+}
+
+/**
+ * True when the model only runs with adaptive thinking: it rejects
+ * `thinking: { type: 'disabled' }` and budget (`enabled`) thinking. Callers
+ * that want "no thinking" must omit the param instead and leave headroom in
+ * max_tokens.
+ */
+export function modelRejectsDisabledThinking(model: string): boolean {
+  const reg = getRegistryModel(model)
+  if (!reg) return false
+  if (reg.runtimeCapabilities?.includes('rejects_disabled_thinking')) {
+    return true
+  }
+  return reg.thinkingTypes !== undefined && !reg.thinkingTypes.includes('disabled')
+}
+
+/** False when the registry says the model doesn't accept budget thinking. */
+export function modelSupportsBudgetThinking(model: string): boolean {
+  const types = getRegistryModel(model)?.thinkingTypes
+  return types === undefined || types.includes('enabled')
 }
 
 export function shouldEnableThinkingByDefault(): boolean {

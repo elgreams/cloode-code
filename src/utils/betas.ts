@@ -27,6 +27,7 @@ import { has1mContext } from './context.js'
 import { isEnvDefinedFalsy, isEnvTruthy } from './envUtils.js'
 import { getCanonicalName } from './model/model.js'
 import { get3PModelCapabilityOverride } from './model/modelSupportOverrides.js'
+import { getRegistryModel } from './model/modelRegistry.js'
 import { getAPIProvider } from './model/providers.js'
 import { getInitialSettings } from './settings/settings.js'
 
@@ -145,6 +146,10 @@ export function modelSupportsStructuredOutputs(model: string): boolean {
   // Structured outputs only supported on firstParty and Foundry (not Bedrock/Vertex yet)
   if (provider !== 'firstParty' && provider !== 'foundry') {
     return false
+  }
+  const fromRegistry = getRegistryModel(model)?.structuredOutputs
+  if (fromRegistry !== undefined) {
+    return fromRegistry
   }
   return (
     canonical.includes('claude-sonnet-4-6') ||
