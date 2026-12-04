@@ -34,6 +34,10 @@ import { LIGHTNING_BOLT } from '../../constants/figures.js'
 import { isModelAllowed } from './modelAllowlist.js'
 import { type ModelAlias, isModelAlias } from './aliases.js'
 import { capitalize } from '../stringUtils.js'
+import {
+  getNewestModelInLine,
+  getRegistryDisplayName,
+} from './modelRegistry.js'
 
 export type ModelShortName = string
 export type ModelName = string
@@ -156,7 +160,7 @@ export function getDefaultOpusModel(): ModelName {
   if (getAPIProvider() !== 'firstParty') {
     return getModelStrings().opus46
   }
-  return getModelStrings().opus46
+  return getNewestModelInLine('opus') ?? getModelStrings().opus46
 }
 
 // @[MODEL LAUNCH]: Update the default Sonnet model (3P providers may lag so keep defaults unchanged).
@@ -168,7 +172,7 @@ export function getDefaultSonnetModel(): ModelName {
   if (getAPIProvider() !== 'firstParty') {
     return getModelStrings().sonnet45
   }
-  return getModelStrings().sonnet46
+  return getNewestModelInLine('sonnet') ?? getModelStrings().sonnet46
 }
 
 // @[MODEL LAUNCH]: Update the default Haiku model (3P providers may lag so keep defaults unchanged).
@@ -177,8 +181,23 @@ export function getDefaultHaikuModel(): ModelName {
     return process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL
   }
 
+  if (getAPIProvider() === 'firstParty') {
+    const newest = getNewestModelInLine('haiku')
+    if (newest) return newest
+  }
   // Haiku 4.5 is available on all platforms (first-party, Foundry, Bedrock, Vertex)
   return getModelStrings().haiku45
+}
+
+export function getDefaultFableModel(): ModelName {
+  if (process.env.ANTHROPIC_DEFAULT_FABLE_MODEL) {
+    return process.env.ANTHROPIC_DEFAULT_FABLE_MODEL
+  }
+  if (getAPIProvider() === 'firstParty') {
+    const newest = getNewestModelInLine('fable')
+    if (newest) return newest
+  }
+  return getModelStrings().fable5
 }
 
 /**
@@ -286,8 +305,15 @@ export function firstPartyNameToCanonical(name: ModelName): ModelShortName {
   name = name.toLowerCase()
   // Special cases for Claude 4+ models to differentiate versions
   // Order matters: check more specific versions first (4-5 before 4)
-  if (name.includes('claude-fable-5') || name.includes('claude-fable')) {
-    return 'claude-fable-5'
+  // Generic Claude 4+ form: claude-<line>-<major>[-<minor>], ignoring date and
+  // provider suffixes. A 1–2 digit segment is a minor version; 8 digits is a
+  // date. Covers lines/versions released after this code was written.
+  const generic = name.match(/claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2})(?!\d))?(?!\d)/)
+  if (generic) {
+    const [, line, major, minor] = generic
+    return minor && minor !== '0'
+      ? `claude-${line}-${major}-${minor}`
+      : `claude-${line}-${major}`
   }
   if (name.includes('claude-opus-5-5')) {
     return 'claude-opus-5-5'
@@ -383,19 +409,20 @@ export function getClaudeAiUserDefaultModelDescription(
     return 'GPT-5.5 · Newest frontier model for complex coding'
   }
   if (isMaxSubscriber() || isTeamPremiumSubscriber()) {
+    const opus = renderModelName(getDefaultOpusModel())
     if (isOpus1mMergeEnabled()) {
-      return `Opus 4.6 with 1M context · Most capable for complex work${fastMode ? getOpus46PricingSuffix(true) : ''}`
+      return `${opus} with 1M context · Most capable for complex work${fastMode ? getOpus46PricingSuffix(true) : ''}`
     }
-    return `Opus 4.6 · Most capable for complex work${fastMode ? getOpus46PricingSuffix(true) : ''}`
+    return `${opus} · Most capable for complex work${fastMode ? getOpus46PricingSuffix(true) : ''}`
   }
-  return 'Sonnet 4.6 · Best for everyday tasks'
+  return `${renderModelName(getDefaultSonnetModel())} · Best for everyday tasks`
 }
 
 export function renderDefaultModelSetting(
   setting: ModelName | ModelAlias,
 ): string {
   if (setting === 'opusplan') {
-    return 'Opus 4.6 in plan mode, else Sonnet 4.6'
+    return `${renderModelName(getDefaultOpusModel())} in plan mode, else ${renderModelName(getDefaultSonnetModel())}`
   }
   return renderModelName(parseUserSpecifiedModel(setting))
 }
@@ -508,8 +535,11 @@ export function getPublicModelDisplayName(model: ModelName): string | null {
       return 'GPT-5.3 Codex'
     case getModelStrings().gpt54mini:
       return 'GPT-5.4 Mini'
-    default:
-      return null
+    default: {
+      const name = getRegistryDisplayName(model)
+      if (!name) return null
+      return has1mContext(model) ? `${name} (1M context)` : name
+    }
   }
 }
 
@@ -596,6 +626,8 @@ export function parseUserSpecifiedModel(
         return getDefaultHaikuModel() + (has1mTag ? '[1m]' : '')
       case 'opus':
         return getDefaultOpusModel() + (has1mTag ? '[1m]' : '')
+      case 'fable':
+        return getDefaultFableModel() + (has1mTag ? '[1m]' : '')
       case 'best':
         return getBestModel()
       default:
@@ -707,6 +739,10 @@ export function getMarketingNameForModel(modelId: string): string | undefined {
   }
 
   const has1m = modelId.toLowerCase().includes('[1m]')
+  const registryName = getRegistryDisplayName(modelId)
+  if (registryName) {
+    return has1m ? `${registryName} (with 1M context)` : registryName
+  }
   const canonical = getCanonicalName(modelId)
 
   if (canonical.includes('claude-fable-5')) {

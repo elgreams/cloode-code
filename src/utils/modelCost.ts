@@ -209,7 +209,11 @@ export function getModelCosts(model: string, usage: Usage): ModelCosts {
     return getOpus46CostTier(isFastMode)
   }
 
-  const costs = MODEL_COSTS[shortName]
+  // Same line + major version (e.g. claude-fable-5-2 → claude-fable-5) is the
+  // best guess for a point release not yet in the table.
+  const costs =
+    MODEL_COSTS[shortName] ??
+    MODEL_COSTS[shortName.replace(/^(claude-[a-z]+-\d+)-\d+$/, '$1')]
   if (!costs) {
     trackUnknownModelCost(model, shortName)
     return (
