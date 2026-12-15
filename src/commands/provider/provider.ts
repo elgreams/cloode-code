@@ -148,6 +148,13 @@ export const call: LocalCommandCall = async (args, context) => {
     if (!name) {
       return text('Usage: /provider remove <name>')
     }
+    // Capture the provider's models before removal so we can tell whether the
+    // active model belonged to it.
+    const removedModelIds = new Set(
+      listProviders()
+        .find(p => p.name === name)
+        ?.models.map(m => m.id) ?? [],
+    )
     let removed = false
     saveGlobalConfig(cfg => {
       const before = cfg.openAICompatProviders ?? []
@@ -157,7 +164,31 @@ export const call: LocalCommandCall = async (args, context) => {
       delete cache[name]
       return { ...cfg, openAICompatProviders: after, openAICompatModelCache: cache }
     })
-    context.setAppState(prev => ({ ...prev, authVersion: prev.authVersion + 1 }))
+    // If the active model came from the removed provider it would now route
+    // to Anthropic with a foreign model id — fall back to the default model.
+    let resetModel = false
+    context.setAppState(prev => {
+      const usingRemoved =
+        removed &&
+        ((prev.mainLoopModel && removedModelIds.has(prev.mainLoopModel)) ||
+          (prev.mainLoopModelForSession &&
+            removedModelIds.has(prev.mainLoopModelForSession)))
+      if (!usingRemoved) {
+        return { ...prev, authVersion: prev.authVersion + 1 }
+      }
+      resetModel = true
+      return {
+        ...prev,
+        authVersion: prev.authVersion + 1,
+        mainLoopModel: null,
+        mainLoopModelForSession: null,
+      }
+    })
+    if (resetModel) {
+      return text(
+        `Removed provider "${name}". The active model was from it, so it was reset to the default.`,
+      )
+    }
     return text(
       removed
         ? `Removed provider "${name}".`
@@ -175,9 +206,12 @@ export const call: LocalCommandCall = async (args, context) => {
         `"${model}" isn't an available custom model. See /provider list or /model.`,
       )
     }
+    // Same as /model: set the persisted main-loop model (onChangeAppState
+    // saves it) and clear any session override so it actually takes effect.
     context.setAppState(prev => ({
       ...prev,
-      mainLoopModelForSession: model,
+      mainLoopModel: model,
+      mainLoopModelForSession: null,
     }))
     return text(`Switched to ${model}.`)
   }

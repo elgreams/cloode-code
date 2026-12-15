@@ -40,6 +40,7 @@ export async function fetchOpenAICompatModels(
         ...(key ? { Authorization: `Bearer ${key}` } : {}),
         ...(provider.headers ?? {}),
       },
+      signal: AbortSignal.timeout(10_000),
     })
     if (!res.ok) {
       logForDebugging(

@@ -223,6 +223,7 @@ export async function checkOllamaToolCapability(
         ...(provider.headers ?? {}),
       },
       body: JSON.stringify({ model: modelId }),
+      signal: AbortSignal.timeout(5_000),
     })
     if (!res.ok) {
       return false

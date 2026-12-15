@@ -854,6 +854,7 @@ export async function fetchCodexModels(): Promise<string[] | null> {
         originator: 'pi',
         'OpenAI-Beta': 'responses=experimental',
       },
+      signal: AbortSignal.timeout(10_000),
     })
     if (!res.ok) {
       const body = await res.text().catch(() => '')
