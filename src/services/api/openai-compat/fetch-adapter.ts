@@ -1,5 +1,6 @@
 import { logForDebugging } from '../../../utils/debug.js'
 import { recordUnsupportedOpenAICompatModel } from './discovery.js'
+import { acquireRateLimitSlot } from './rate-limiter.js'
 import { recordToolIncapableModel } from './tool-capability.js'
 
 // Custom `fetch` that makes a standard OpenAI `/v1/chat/completions` endpoint
@@ -493,6 +494,7 @@ export function createOpenAICompatFetch(opts: {
   baseURL: string
   apiKey: string
   headers?: Record<string, string>
+  providerName?: string
 }): (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> {
   return async (input, init) => {
     const url = input instanceof Request ? input.url : String(input)
@@ -516,6 +518,10 @@ export function createOpenAICompatFetch(opts: {
     const wantStream = anthropicBody.stream !== false
     const body = buildChatBody(anthropicBody)
     const endpoint = `${opts.baseURL.replace(/\/+$/, '')}/chat/completions`
+
+    if (opts.providerName) {
+      await acquireRateLimitSlot(opts.providerName, init?.signal)
+    }
 
     let res: Response
     try {
@@ -576,17 +582,25 @@ export function createOpenAICompatFetch(opts: {
         res.status === 401 || res.status === 403
           ? ' — check your API key (run /provider to re-add it).'
           : res.status === 429
-            ? ' — rate limited by the provider; retry shortly.'
+            ? ' — rate limited by the provider; retry shortly (see /ratelimit).'
             : ''
+      // Forward Retry-After so withRetry waits as long as the provider asks.
+      const errHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+      }
+      const retryAfter = res.headers.get('retry-after')
+      if (retryAfter) {
+        errHeaders['retry-after'] = retryAfter
+      }
       return new Response(
         JSON.stringify({
           type: 'error',
           error: {
-            type: 'api_error',
+            type: res.status === 429 ? 'rate_limit_error' : 'api_error',
             message: `Upstream ${res.status}: ${errText.slice(0, 500)}${hint}`,
           },
         }),
-        { status: res.status, headers: { 'Content-Type': 'application/json' } },
+        { status: res.status, headers: errHeaders },
       )
     }
 

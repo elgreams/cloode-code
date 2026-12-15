@@ -332,6 +332,7 @@ export async function getAnthropicClient({
       baseURL: provider.baseURL,
       apiKey: compatKey,
       headers: provider.headers,
+      providerName: provider.name,
     })
     const clientConfig: ConstructorParameters<typeof Anthropic>[0] = {
       apiKey: 'openai-compat-placeholder', // SDK requires a key; the adapter handles auth

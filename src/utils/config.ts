@@ -335,6 +335,10 @@ export type GlobalConfig = {
     reason?: 'rejected' | 'ignored' | 'capabilities'
   }>
 
+  // Per-provider client-side requests-per-minute limiter, keyed by provider
+  // name, managed by /ratelimit. Absent = provider default (NIM: on, 40 rpm).
+  openAICompatRateLimits?: Record<string, { enabled: boolean; rpm: number }>
+
   // Per-provider models discovered from each backend's /v1/models endpoint,
   // keyed by provider name. Background-refreshed; merged with the seed for /model.
   openAICompatModelCache?: Record<

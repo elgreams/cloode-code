@@ -65,6 +65,7 @@ import vim from './commands/vim/index.js'
 import webfetch from './commands/webfetch/index.js'
 import lowusage from './commands/lowusage/index.js'
 import smallfastmodel from './commands/smallfastmodel/index.js'
+import ratelimit from './commands/ratelimit/index.js'
 import { feature } from 'bun:bundle'
 // Dead code elimination: conditional imports
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -328,6 +329,7 @@ const COMMANDS = memoize((): Command[] => [
   webfetch,
   lowusage,
   smallfastmodel,
+  ratelimit,
   ...(webCmd ? [webCmd] : []),
   ...(forkCmd ? [forkCmd] : []),
   ...(buddy ? [buddy] : []),

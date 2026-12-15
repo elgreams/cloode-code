@@ -46,6 +46,7 @@ import {
 } from '../rateLimitMocking.js'
 import { REPEATED_529_ERROR_MESSAGE } from './errors.js'
 import { extractConnectionErrorDetails } from './errorUtils.js'
+import { isOpenAICompatModel } from './openai-compat/registry.js'
 
 const abortError = () => new APIUserAbortError()
 
@@ -376,7 +377,7 @@ export async function* withRetry<T>(
         handleAwsCredentialError(error) || handleGcpCredentialError(error)
       if (
         !handledCloudAuthError &&
-        (!(error instanceof APIError) || !shouldRetry(error))
+        (!(error instanceof APIError) || !shouldRetry(error, retryContext.model))
       ) {
         throw new CannotRetryError(error, retryContext)
       }
@@ -693,7 +694,7 @@ function handleGcpCredentialError(error: unknown): boolean {
   return false
 }
 
-function shouldRetry(error: APIError): boolean {
+function shouldRetry(error: APIError, model: string): boolean {
   // Never retry mock errors - they're from /mock-limits command for testing
   if (isMockRateLimitError(error)) {
     return false
@@ -764,8 +765,14 @@ function shouldRetry(error: APIError): boolean {
 
   // Retry on rate limits, but not for ClaudeAI Subscription users
   // Enterprise users can retry because they typically use PAYG instead of rate limits
+  // The subscriber gate is about Anthropic's own limits; OpenAI-compatible
+  // providers (NIM etc.) have short per-minute windows that are worth waiting out.
   if (error.status === 429) {
-    return !isClaudeAISubscriber() || isEnterpriseSubscriber()
+    return (
+      isOpenAICompatModel(model) ||
+      !isClaudeAISubscriber() ||
+      isEnterpriseSubscriber()
+    )
   }
 
   // Clear API key cache on 401 and allow retry.
