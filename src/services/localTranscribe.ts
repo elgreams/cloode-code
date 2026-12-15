@@ -110,7 +110,7 @@ async function transcribeHttp(
 ): Promise<TranscribeResult> {
   const form = new FormData()
   // Node/Bun Blob accepts a Uint8Array; wav is a Buffer (a Uint8Array subclass).
-  form.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav')
+  form.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'audio.wav')
   form.append('model', cfg.model)
   if (opts.language) form.append('language', opts.language)
   if (opts.prompt) form.append('prompt', opts.prompt)
@@ -130,6 +130,9 @@ async function transcribeHttp(
     body: form,
     headers,
     ...getProxyFetchOptions(),
+    // A stalled endpoint would otherwise leave voice stuck in 'processing',
+    // which ignores further key presses.
+    signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
   })
 
   if (!res.ok) {
@@ -192,9 +195,17 @@ async function transcribeBinary(
   }
 }
 
+const TRANSCRIBE_TIMEOUT_MS = 120_000
+
 function runProcess(cmd: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] })
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(new Error(`${cmd} timed out after ${String(TRANSCRIBE_TIMEOUT_MS / 1000)}s`))
+    }, TRANSCRIBE_TIMEOUT_MS)
+    timer.unref?.()
+    child.on('close', () => clearTimeout(timer))
     let stderr = ''
     child.stderr?.on('data', (d: Buffer) => {
       stderr += d.toString()

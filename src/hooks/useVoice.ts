@@ -518,7 +518,9 @@ export function useVoice({
         setVoiceState(prev => ({ ...prev, voiceAudioLevels: snapshot }))
       },
       () => {
-        // External end (e.g. device error) - treat as stop
+        // External end (e.g. device error) - treat as stop. Ignore a stale
+        // recorder's close (killed when a newer session started).
+        if (sessionGenRef.current !== myGen) return
         if (stateRef.current === 'recording') {
           finishRecording()
         }

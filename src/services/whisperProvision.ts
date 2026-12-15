@@ -15,10 +15,12 @@
 // Models are fetched from the canonical HuggingFace repo.
 
 import { spawn } from 'child_process'
+import { createHash } from 'crypto'
 import {
   chmod,
   mkdir,
   readdir,
+  readFile,
   rename,
   rm,
   stat,
@@ -65,6 +67,9 @@ type PlatformAsset = {
   asset: string
   // 'tar' (Linux .tar.gz) or 'zip' (Windows).
   kind: 'tar' | 'zip'
+  // SHA-256 of the pinned release asset (from GitHub's published digest).
+  // These binaries get executed, so the download must match exactly.
+  sha256: string
 }
 
 // Map process.platform/arch to the matching release asset. Returns null on
@@ -72,13 +77,25 @@ type PlatformAsset = {
 function platformAsset(): PlatformAsset | null {
   if (process.platform === 'linux') {
     if (process.arch === 'x64')
-      return { asset: 'whisper-bin-ubuntu-x64.tar.gz', kind: 'tar' }
+      return {
+        asset: 'whisper-bin-ubuntu-x64.tar.gz',
+        kind: 'tar',
+        sha256: 'c7d73f9fd2f007d8a5dca7f63c57e88d394b0c5e08eee761d5c07b3c003f6ea8',
+      }
     if (process.arch === 'arm64')
-      return { asset: 'whisper-bin-ubuntu-arm64.tar.gz', kind: 'tar' }
+      return {
+        asset: 'whisper-bin-ubuntu-arm64.tar.gz',
+        kind: 'tar',
+        sha256: 'b00220296a7b3e00844400174f95fc52afd800174ad1d6272e367becbdfa7919',
+      }
     return null
   }
   if (process.platform === 'win32' && process.arch === 'x64') {
-    return { asset: 'whisper-bin-x64.zip', kind: 'zip' }
+    return {
+      asset: 'whisper-bin-x64.zip',
+      kind: 'zip',
+      sha256: 'd9627486e1c34a03745880485593473e047294260ce9a3cb0aa8deaf15b99af6',
+    }
   }
   return null
 }
@@ -212,16 +229,24 @@ async function extractBinary(
 
   // Windows zip: pull whisper-cli.exe and every .dll out of the Release/ dir.
   const { unzipFile } = await import('../utils/dxt/zip.js')
-  const { readFile } = await import('fs/promises')
   const entries = await unzipFile(await readFile(archivePath))
+  // Write the DLLs first and whisper-cli.exe last: its presence is the
+  // "provisioned" marker, so an interrupted extraction must not leave the exe
+  // without its DLLs (it would never be re-extracted).
+  let exe: Uint8Array | undefined
   for (const [name, data] of Object.entries(entries)) {
     const base = name.split('/').pop() ?? name
-    const isWanted =
-      base.toLowerCase() === 'whisper-cli.exe' ||
-      base.toLowerCase().endsWith('.dll')
-    if (!isWanted) continue
-    await writeFile(join(binDir, base), Buffer.from(data))
+    const lower = base.toLowerCase()
+    if (lower === 'whisper-cli.exe') {
+      exe = data
+    } else if (lower.endsWith('.dll')) {
+      await writeFile(join(binDir, base), Buffer.from(data))
+    }
   }
+  if (!exe) throw new Error('whisper-cli.exe not found in release archive')
+  const tmpExe = join(binDir, `whisper-cli.exe.${String(process.pid)}.tmp`)
+  await writeFile(tmpExe, Buffer.from(exe))
+  await rename(tmpExe, join(binDir, 'whisper-cli.exe'))
 }
 
 // ─── Public provisioning entry point ──────────────────────────────────────
@@ -300,6 +325,15 @@ async function doProvision(
       await downloadToFile(`${RELEASE_BASE}/${asset.asset}`, archivePath, r =>
         onProgress?.({ phase: 'binary', ratio: r, label: 'whisper engine' }),
       )
+      const digest = createHash('sha256')
+        .update(await readFile(archivePath))
+        .digest('hex')
+      if (digest !== asset.sha256) {
+        await rm(archivePath, { force: true })
+        throw new Error(
+          `whisper engine download failed integrity check (sha256 ${digest}, expected ${asset.sha256})`,
+        )
+      }
       await extractBinary(archivePath, asset.kind, binDir)
       await rm(archivePath, { force: true })
     }
