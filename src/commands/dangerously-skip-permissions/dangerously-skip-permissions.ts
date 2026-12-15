@@ -1,7 +1,9 @@
 import {
+  isBypassPermissionsModeDisabled,
   shouldDisableBypassPermissions,
   transitionPermissionMode,
 } from '../../utils/permissions/permissionSetup.js'
+import { isEnvTruthy } from '../../utils/envUtils.js'
 import type { LocalCommandCall } from '../../types/command.js'
 
 /**
@@ -20,7 +22,25 @@ export const call: LocalCommandCall = async (_args, context) => {
   const enabling = current.mode !== 'bypassPermissions'
 
   if (enabling) {
-    if (await shouldDisableBypassPermissions()) {
+    // Same root/sudo refusal the --dangerously-skip-permissions flag applies
+    // at startup (setup.ts).
+    if (
+      process.platform !== 'win32' &&
+      typeof process.getuid === 'function' &&
+      process.getuid() === 0 &&
+      process.env.IS_SANDBOX !== '1' &&
+      !isEnvTruthy(process.env.CLAUDE_CODE_BUBBLEWRAP)
+    ) {
+      return {
+        type: 'text',
+        value:
+          'Bypass-permissions mode cannot be used with root/sudo privileges for security reasons.',
+      }
+    }
+    if (
+      isBypassPermissionsModeDisabled() ||
+      (await shouldDisableBypassPermissions())
+    ) {
       return {
         type: 'text',
         value:

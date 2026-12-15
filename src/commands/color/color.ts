@@ -29,8 +29,9 @@ const NAMED_ACCENT: Record<string, string> = {
   cyan: 'ansi:cyan',
   magenta: 'ansi:magenta',
   white: 'ansi:white',
-  gray: 'ansi:gray',
-  grey: 'ansi:gray',
+  // colorize has no ansi:gray; blackBright is the ANSI "bright black" (gray).
+  gray: 'ansi:blackBright',
+  grey: 'ansi:blackBright',
   purple: '#a855f7',
   orange: '#ff8800',
   pink: '#ff5fbf',
@@ -42,12 +43,25 @@ const NAMED_ACCENT: Record<string, string> = {
   magentabright: 'ansi:magentaBright',
 }
 
+// The ansi: names colorize understands — anything else renders uncolored.
+const ANSI_NAMES = [
+  'black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+  'blackBright', 'redBright', 'greenBright', 'yellowBright', 'blueBright',
+  'magentaBright', 'cyanBright', 'whiteBright',
+]
+
 // Resolve user input to a raw theme color string, or null if unrecognized.
 function toAccentColor(arg: string): string | null {
   const a = arg.trim()
   if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(a)) return a
-  if (/^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/.test(a)) return a
-  if (a.toLowerCase().startsWith('ansi:')) return a
+  // Normalize to the exact form colorize's RGB_REGEX accepts (no spaces);
+  // otherwise extra whitespace passes here but renders uncolored.
+  const rgb = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/.exec(a)
+  if (rgb) return `rgb(${rgb[1]},${rgb[2]},${rgb[3]})`
+  if (a.toLowerCase().startsWith('ansi:')) {
+    const known = ANSI_NAMES.find(n => n.toLowerCase() === a.slice(5).toLowerCase())
+    return known ? `ansi:${known}` : null
+  }
   return NAMED_ACCENT[a.toLowerCase()] ?? null
 }
 

@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'fs'
 import { gunzipSync } from 'zlib'
@@ -76,7 +77,14 @@ function ensureExtractedRipgrep(): string | null {
       const tmp = `${dest}.${process.pid}.tmp`
       writeFileSync(tmp, bytes)
       chmodSync(tmp, 0o755)
-      renameSync(tmp, dest)
+      try {
+        renameSync(tmp, dest)
+      } catch (error) {
+        // Windows: rename fails (EPERM) if another instance won the race and
+        // its rg.exe is already running. Its copy is identical — use it.
+        rmSync(tmp, { force: true })
+        if (!existsSync(dest)) throw error
+      }
     }
     extractedRgPath = dest
   } catch (error) {

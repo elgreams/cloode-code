@@ -224,7 +224,12 @@ export async function listSessionsHandler(options: {
         cwd: chosen.dir,
         stdio: 'inherit'
       });
-      process.exit(result.status ?? 0);
+      if (result.error) {
+        // e.g. the session's directory was deleted (spawn ENOENT on cwd).
+        process.stderr.write(`Could not resume session in ${chosen.dir}: ${result.error.message}\n`);
+        process.exit(1);
+      }
+      process.exit(result.status ?? 1);
     }
     process.exit(0);
   }

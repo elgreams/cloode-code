@@ -1441,13 +1441,18 @@ ${internalContinuationInstruction}`,
       // signals a decision point handed back to the user — e.g. "…should I
       // proceed? Let me know." has prose after the `?` and would slip past an
       // ends-with check. Suppressing the nudge is the safe direction.
-      const endsWithQuestion = decisionText.includes('?')
+      // Only the closing stretch counts: a long thinking block routinely
+      // contains self-directed questions ("Should I read X first?") mid-way, and
+      // scanning all of it would suppress nearly every nudge. A sentence-ending
+      // `?` is required so `?.`/`?q=` in code or URLs don't count.
+      const decisionTail = decisionText.slice(-300)
+      const endsWithQuestion = /\?(?=\s|$|["')\]*_`])/.test(decisionTail)
       // Don't auto-continue when the model is clearly handing a decision back to
       // the user but doesn't end the final sentence with a literal question mark
       // (e.g. "Let me know which approach you prefer and I'll get started.").
       const isAwaitingUserDecision =
         /\b(let me know|tell me|which (approach|option|one)|what (approach|option)|would you like|do you want|should i|shall i|if you want|if you'd like)\b/i.test(
-          decisionText,
+          decisionTail,
         )
       // Text nudges are risky because the user already saw prose. Only recover
       // when the prose strongly looks like a missing immediate tool action.
