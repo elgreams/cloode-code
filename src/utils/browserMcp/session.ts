@@ -49,6 +49,14 @@ export class BrowserSession {
       // would settle `starting` rejected and poison every later call with the
       // same stale error for the life of the subprocess.
       this.starting = this.start().catch(err => {
+        // A failure after connect leaves `cdp` set (so ensureStarted would
+        // short-circuit into "no active browser tab" forever) and Chrome
+        // running. Tear both down so the retry launches cleanly.
+        this.shutdown()
+        this.cdp = undefined
+        this.proc = undefined
+        this.tabs.length = 0
+        this.activeTargetId = ''
         this.starting = undefined
         throw err
       })

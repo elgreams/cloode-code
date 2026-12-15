@@ -151,17 +151,23 @@ function tokenizeArgs(input: string | undefined): string[] {
 }
 
 /**
- * True only if `pid` is a live process whose command line is a Chrome launched
+ * Whether `pid` is a live process whose command line is a Chrome launched
  * against `profileDir` (i.e. it carries our `--user-data-dir`). Guards the
- * orphan reaper against killing an unrelated process that reused a recycled PID.
- * On any uncertainty (command unavailable, read failed) returns false — we'd
- * rather leak an orphan than kill the wrong process.
+ * orphan reaper against killing an unrelated process that reused a recycled
+ * PID. Returns 'unknown' when the command line can't be read (e.g. no `ps` in
+ * a slim container) — callers must then neither kill nor treat it as dead.
  */
-function pidIsOurChrome(pid: number, profileDir: string): boolean {
+function pidIsOurChrome(
+  pid: number,
+  profileDir: string,
+): 'yes' | 'no' | 'unknown' {
+  let cmdline: string
   try {
-    const { execFileSync } = require('node:child_process') as typeof import('node:child_process')
-    let cmdline = ''
-    if (process.platform === 'win32') {
+    if (process.platform === 'linux') {
+      // /proc is always present on Linux, unlike `ps`; argv is NUL-separated.
+      cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ')
+    } else if (process.platform === 'win32') {
+      const { execFileSync } = require('node:child_process') as typeof import('node:child_process')
       // CIM gives the full command line; query by PID and read CommandLine.
       cmdline = execFileSync(
         'powershell.exe',
@@ -173,6 +179,7 @@ function pidIsOurChrome(pid: number, profileDir: string): boolean {
         { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] },
       )
     } else {
+      const { execFileSync } = require('node:child_process') as typeof import('node:child_process')
       // `ps -o command=` prints the argv of the pid with no header.
       cmdline = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], {
         encoding: 'utf8',
@@ -180,38 +187,56 @@ function pidIsOurChrome(pid: number, profileDir: string): boolean {
         stdio: ['ignore', 'pipe', 'ignore'],
       })
     }
-    return cmdline.includes(profileDir)
   } catch {
-    return false
+    return 'unknown'
   }
+  return cmdline.includes(profileDir) ? 'yes' : 'no'
 }
 
 function reapOrphanChrome(profileDir: string): void {
   const pidFile = chromePidFile(profileDir)
+  // Set when a live process might still be our Chrome and we couldn't kill it.
+  // Its Singleton* locks are then still valid and must not be removed, or a
+  // second Chrome would open the same profile concurrently.
+  let ownerMayBeAlive = false
   if (existsSync(pidFile)) {
     const pid = Number.parseInt(readFileSync(pidFile, 'utf8').trim(), 10)
     if (Number.isFinite(pid) && pid > 0) {
+      let alive = false
       try {
         // Signal 0 just tests for existence; if it throws, the process is gone.
         process.kill(pid, 0)
+        alive = true
+      } catch {
+        // Not running — nothing to reap.
+      }
+      if (alive) {
         // The recorded PID may have been recycled by the OS to an unrelated
         // process after our orphaned Chrome died. Only kill if the live process
-        // is positively a Chrome bound to THIS profile; otherwise skip (the
-        // SingletonLock cleanup below still recovers the handoff case).
-        if (pidIsOurChrome(pid, profileDir)) {
-          process.kill(pid)
-          logForDebugging(`[browser] reaped orphan chrome pid ${pid}`)
+        // is positively a Chrome bound to THIS profile.
+        const ours = pidIsOurChrome(pid, profileDir)
+        if (ours === 'yes') {
+          try {
+            process.kill(pid)
+            logForDebugging(`[browser] reaped orphan chrome pid ${pid}`)
+          } catch {
+            ownerMayBeAlive = true
+          }
+        } else if (ours === 'unknown') {
+          ownerMayBeAlive = true
+          logForDebugging(
+            `[browser] pid ${pid} is alive and could not be identified — leaving it and its profile locks`,
+          )
         } else {
           logForDebugging(
             `[browser] pid ${pid} is alive but not our chrome — not killing`,
           )
         }
-      } catch {
-        // Not running (or not ours to kill) — nothing to reap.
       }
     }
-    rmSync(pidFile, { force: true })
+    if (!ownerMayBeAlive) rmSync(pidFile, { force: true })
   }
+  if (ownerMayBeAlive) return
   // Chrome treats a live SingletonLock as "another instance owns this profile"
   // and hands off to it. With the owner now dead, drop the stale lock so our
   // fresh launch takes ownership instead of handing off.
