@@ -72,12 +72,14 @@ export function getAgentModel(
 
   // Subagents asking for Opus get Opus 5.5 rather than the 'opus' alias
   // default. If the parent is already on 5.5, keep its exact string so
-  // [1m] and Bedrock region prefixes carry over.
+  // [1m] carries over. First-party only, matching the /model picker: 3P
+  // providers may not serve 5.5, so they keep the parent-tier behavior below.
   const resolveOpusForSubagent = (spec: string): string | undefined => {
     if (spec.toLowerCase() !== 'opus') return undefined
+    if (getAPIProvider() !== 'firstParty') return undefined
     if (process.env.ANTHROPIC_DEFAULT_OPUS_MODEL) return undefined
     if (getCanonicalName(parentModel) === 'claude-opus-5-5') return parentModel
-    return applyParentRegionPrefix(getModelStrings().opus55, spec)
+    return getModelStrings().opus55
   }
 
   // Prioritize tool-specified model if provided

@@ -3,7 +3,11 @@ import { Box, Text } from '../../ink.js'
 import { Select, type OptionWithDescription } from '../../components/CustomSelect/index.js'
 import type { LocalJSXCommandCall } from '../../types/command.js'
 import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js'
-import { getDefaultHaikuModel, modelDisplayString } from '../../utils/model/model.js'
+import {
+  getDefaultHaikuModel,
+  getSmallFastModel,
+  modelDisplayString,
+} from '../../utils/model/model.js'
 import { getModelOptions } from '../../utils/model/modelOptions.js'
 
 const DEFAULT_SMALL_FAST_MODEL = '__DEFAULT_SMALL_FAST_MODEL__'
@@ -18,7 +22,15 @@ function smallFastModelLabel(): string {
   const env = envOverride()
   if (env) return `env ANTHROPIC_SMALL_FAST_MODEL (${env})`
   const model = getGlobalConfig().smallFastModel
-  return model ? `override (${model})` : `default Haiku (${getDefaultHaikuModel()})`
+  return model ? `override (${model})` : `default (${getSmallFastModel()})`
+}
+
+// The env var outranks the saved setting, so a save has no effect while set.
+function envNote(): string {
+  const env = envOverride()
+  return env
+    ? `\n\nNote: ANTHROPIC_SMALL_FAST_MODEL=${env} is set and takes precedence until unset.`
+    : ''
 }
 
 function SmallFastModelPicker({
@@ -31,8 +43,8 @@ function SmallFastModelPicker({
   const options: OptionWithDescription<SmallFastModelPickerValue>[] = [
     {
       value: DEFAULT_SMALL_FAST_MODEL,
-      label: 'Default Haiku',
-      description: defaultModel,
+      label: 'Default',
+      description: `${defaultModel} (main model if Haiku is unreachable)`,
     },
     ...getModelOptions(false)
       .filter(option => option.value !== null)
@@ -77,12 +89,12 @@ function SmallFastModelPicker({
       onChange: value => {
         if (value === DEFAULT_SMALL_FAST_MODEL) {
           saveGlobalConfig(c => ({ ...c, smallFastModel: undefined }))
-          onDone(`Small/fast model reset to default Haiku (${defaultModel}).`)
+          onDone(`Small/fast model reset to default (${getSmallFastModel()}).${envNote()}`)
           return
         }
         saveGlobalConfig(c => ({ ...c, smallFastModel: value }))
         onDone(
-          `Small/fast model set to ${modelDisplayString(value)}. Main chat model unchanged.`,
+          `Small/fast model set to ${modelDisplayString(value)}. Main chat model unchanged.${envNote()}`,
         )
       },
     }),
@@ -112,17 +124,17 @@ export const call: LocalJSXCommandCall = async (onDone, _context, args) => {
     if (restStr.toLowerCase() === 'default' || restStr.toLowerCase() === 'reset') {
       saveGlobalConfig(c => ({ ...c, smallFastModel: undefined }))
       return say(
-        `Small/fast model reset to **default Haiku (${getDefaultHaikuModel()})**.`,
+        `Small/fast model reset to **default (${getSmallFastModel()})**.${envNote()}`,
       )
     }
     saveGlobalConfig(c => ({ ...c, smallFastModel: restStr }))
-    return say(`Small/fast model set to **${restStr}**. Main chat model unchanged.`)
+    return say(`Small/fast model set to **${restStr}**. Main chat model unchanged.${envNote()}`)
   }
 
   if (sub === 'default' || sub === 'reset') {
     saveGlobalConfig(c => ({ ...c, smallFastModel: undefined }))
     return say(
-      `Small/fast model reset to **default Haiku (${getDefaultHaikuModel()})**.`,
+      `Small/fast model reset to **default (${getSmallFastModel()})**.${envNote()}`,
     )
   }
 

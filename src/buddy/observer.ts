@@ -5,6 +5,7 @@ import { getGlobalConfig } from '../utils/config.js'
 import { logForDebugging } from '../utils/debug.js'
 import { errorMessage } from '../utils/errors.js'
 import { logMemWatch } from '../utils/memWatch.js'
+import { parseUserSpecifiedModel } from '../utils/model/model.js'
 import { safeParseJSON } from '../utils/json.js'
 import { extractTextContent } from '../utils/messages.js'
 import { extractConversationText } from '../utils/sessionTitle.js'
@@ -105,7 +106,9 @@ export async function fireCompanionObserver(
         },
       },
       signal,
-      model: config.companionModel,
+      model: config.companionModel
+        ? parseUserSpecifiedModel(config.companionModel)
+        : undefined,
       options: {
         querySource: 'companion_observer',
         agents: [],

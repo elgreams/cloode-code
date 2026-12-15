@@ -19,8 +19,13 @@ import { Select, type OptionWithDescription } from '../../components/CustomSelec
 import { Box, Text } from '../../ink.js'
 import type { LocalJSXCommandCall } from '../../types/command.js'
 import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js'
-import { getSmallFastModel, modelDisplayString } from '../../utils/model/model.js'
+import {
+  getSmallFastModel,
+  modelDisplayString,
+  parseUserSpecifiedModel,
+} from '../../utils/model/model.js'
 import { getModelOptions } from '../../utils/model/modelOptions.js'
+import { validateModel } from '../../utils/model/validateModel.js'
 
 // Deterministic soul (name + personality) generated at hatch from the bones'
 // inspiration seed, so a given user always hatches the same characterful
@@ -320,14 +325,13 @@ export const call: LocalJSXCommandCall = async (onDone, context, args) => {
       saveGlobalConfig(c => ({ ...c, companionModel: undefined }))
       return say(`Buddy model reset to **default small-fast (${getSmallFastModel()})**.`)
     }
-    // Validate against the known model ids (the interactive picker does; the
-    // text path didn't). An unknown id would persist, then every observer turn
+    // Validate up front: an unknown id would persist, then every observer turn
     // throws inside queryHaiku — swallowed by the observer's try/catch — so the
-    // companion goes silently mute with no feedback. Reject up front instead.
-    const known = getModelOptions(false).some(option => option.value === model)
-    if (!known) {
+    // companion goes silently mute with no feedback.
+    const { valid, error } = await validateModel(parseUserSpecifiedModel(model))
+    if (!valid) {
       return say(
-        `Unknown model **${model}**. Run \`/buddy model\` to pick from available models.`,
+        `Invalid model **${model}**${error ? `: ${error}` : ''}. Run \`/buddy model\` to pick from available models.`,
       )
     }
     saveGlobalConfig(c => ({ ...c, companionModel: model }))

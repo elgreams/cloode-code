@@ -13,6 +13,7 @@ import {
   persistBinaryContent,
 } from '../../utils/mcpOutputStorage.js'
 import { getGlobalConfig } from '../../utils/config.js'
+import { parseUserSpecifiedModel } from '../../utils/model/model.js'
 import { getSettings_DEPRECATED } from '../../utils/settings/settings.js'
 import { asSystemPrompt } from '../../utils/systemPromptType.js'
 import { isPreapprovedHost } from './preapproved.js'
@@ -516,7 +517,7 @@ export async function applyPromptToMarkdown(
         signal,
         options: {
           ...queryOptions,
-          model: webFetchModel,
+          model: parseUserSpecifiedModel(webFetchModel),
         },
       })
     : await queryHaiku({

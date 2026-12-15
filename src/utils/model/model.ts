@@ -65,7 +65,9 @@ export function getSmallFastModel(): ModelName {
   const explicit =
     process.env.ANTHROPIC_SMALL_FAST_MODEL || getGlobalConfig().smallFastModel
   if (explicit) {
-    return explicit
+    // The /smallfastmodel picker stores aliases ('haiku', 'sonnet', …), which
+    // the API doesn't accept — resolve them like the main-loop model.
+    return parseUserSpecifiedModel(explicit)
   }
   // No explicit small-fast model: use Haiku when the account can serve it,
   // otherwise fall back to the main model so non-Anthropic users' cheap calls
@@ -747,6 +749,9 @@ export function getMarketingNameForModel(modelId: string): string | undefined {
 
   if (canonical.includes('claude-fable-5')) {
     return has1m ? 'Fable 5 (with 1M context)' : 'Fable 5'
+  }
+  if (canonical.includes('claude-opus-5-5')) {
+    return has1m ? 'Opus 5.5 (with 1M context)' : 'Opus 5.5'
   }
   if (canonical.includes('claude-opus-4-8')) {
     return has1m ? 'Opus 4.8 (with 1M context)' : 'Opus 4.8'
