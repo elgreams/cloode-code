@@ -11,10 +11,15 @@ import { createTokenizer, type Tokenizer } from './termio/tokenize.js'
 // eslint-disable-next-line no-control-regex
 const META_KEY_CODE_RE = /^(?:\x1b)([a-zA-Z0-9])$/
 
+// Legacy functional keys (arrows, home/end, F-keys, delete, ...). The modifier
+// may carry a Kitty `:event_type` sub-param (ESC[1;1:3A = up release) when
+// "report event types" (flag 2) is active — see ENABLE_KITTY_KEYBOARD.
+// Groups: 1 prefix, 2 number, 3 modifier, 4 event type, 5 terminator (~^$),
+//         6 modifier, 7 event type, 8 letter terminator.
 // eslint-disable-next-line no-control-regex
 const FN_KEY_RE =
   // eslint-disable-next-line no-control-regex
-  /^(?:\x1b+)(O|N|\[|\[\[)(?:(\d+)(?:;(\d+))?([~^$])|(?:1;)?(\d+)?([a-zA-Z]))/
+  /^(?:\x1b+)(O|N|\[|\[\[)(?:(\d+)(?:;(\d+)(?::(\d+))?)?([~^$])|(?:1;)?(\d+)?(?::(\d+))?([a-zA-Z]))/
 
 // CSI u (kitty keyboard protocol): ESC [ codepoint [; modifier[:event_type]] u
 // Example: ESC[13;2u = Shift+Enter, ESC[27u = Escape (no modifiers)
@@ -622,6 +627,18 @@ function parseMouseEvent(s: string): ParsedMouse | null {
   }
 }
 
+// Kitty event_type sub-param: 1=press, 2=repeat, 3=release. Absent => press.
+// Only emitted when "report event types" (flag bit 2) is active.
+function toEventType(v: string | undefined): KeyEventType | undefined {
+  return v === '3'
+    ? 'release'
+    : v === '2'
+      ? 'repeat'
+      : v === '1'
+        ? 'press'
+        : undefined
+}
+
 function parseKeypress(s: string = ''): ParsedKey {
   let parts
 
@@ -650,16 +667,7 @@ function parseKeypress(s: string = ''): ParsedKey {
     const modifier = match[2] ? parseInt(match[2], 10) : 1
     const mods = decodeModifier(modifier)
     const name = keycodeToName(codepoint)
-    // event_type sub-param: 1=press, 2=repeat, 3=release. Absent => press.
-    // Only emitted when "report event types" (flag bit 2) is active.
-    const eventType: KeyEventType | undefined =
-      match[3] === '3'
-        ? 'release'
-        : match[3] === '2'
-          ? 'repeat'
-          : match[3] === '1'
-            ? 'press'
-            : undefined
+    const eventType = toEventType(match[3])
     return {
       kind: 'key',
       name,
@@ -760,7 +768,7 @@ function parseKeypress(s: string = ''): ParsedKey {
     // terminals without the Kitty keyboard protocol. Set the name (the CSI u
     // path already does) so keybinding matchers see the bare key — without it
     // KeyboardEvent.key is the raw "\x1bz" and modifier-combo bindings (e.g.
-    // alt+z push-to-talk) never match on legacy terminals.
+    // alt+c push-to-talk) never match on legacy terminals.
     key.name = parts[1]!.toLowerCase()
     key.meta = true
     key.shift = /^[A-Z]$/.test(parts[1]!)
@@ -771,11 +779,12 @@ function parseKeypress(s: string = ''): ParsedKey {
       key.option = true
     }
 
-    const code = [parts[1], parts[2], parts[4], parts[6]]
+    const code = [parts[1], parts[2], parts[5], parts[8]]
       .filter(Boolean)
       .join('')
 
-    const modifier = ((parts[3] || parts[5] || 1) as number) - 1
+    const modifier = ((parts[3] || parts[6] || 1) as number) - 1
+    key.eventType = toEventType(parts[4] || parts[7])
 
     key.ctrl = !!(modifier & 4)
     key.meta = !!(modifier & 2)

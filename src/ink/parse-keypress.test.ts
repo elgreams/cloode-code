@@ -68,3 +68,39 @@ test('plain modifier without event-type still has undefined eventType', () => {
   expect(k.shift).toBe(true)
   expect(k.eventType).toBeUndefined()
 })
+
+// ── Legacy functional keys under "report event types" ─────────────────
+// With flag 2 active, Windows Terminal (and kitty) append :event_type to the
+// modifier of arrows/home/end/delete too (ESC[1;1:1A = up press). These must
+// still resolve to named keys — regression: arrows were dead on Windows.
+
+test('arrow with event-type sub-param resolves to named key', () => {
+  const k = parseOne('\x1b[1;1:1A')
+  expect(k.name).toBe('up')
+  expect(k.eventType).toBe('press')
+})
+
+test('arrow release is tagged so App diverts it', () => {
+  const k = parseOne('\x1b[1;1:3D')
+  expect(k.name).toBe('left')
+  expect(k.eventType).toBe('release')
+})
+
+test('modified arrow with event-type keeps modifiers', () => {
+  const k = parseOne('\x1b[1;5:1C')
+  expect(k.name).toBe('right')
+  expect(k.ctrl).toBe(true)
+  expect(k.eventType).toBe('press')
+})
+
+test('tilde key with event-type sub-param', () => {
+  const k = parseOne('\x1b[3;1:2~')
+  expect(k.name).toBe('delete')
+  expect(k.eventType).toBe('repeat')
+})
+
+test('plain legacy arrow still parses without eventType', () => {
+  const k = parseOne('\x1b[B')
+  expect(k.name).toBe('down')
+  expect(k.eventType).toBeUndefined()
+})
