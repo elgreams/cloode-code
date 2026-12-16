@@ -145,6 +145,13 @@ const RELEASE_TIMEOUT_MS = 200
 const REPEAT_FALLBACK_MS = 600
 export const FIRST_PRESS_FALLBACK_MS = 2000
 
+// Grace period (ms) before acting on a Kitty key-release event. Some
+// terminals (Windows Terminal's KKP implementation) report auto-repeat as a
+// release+press pair; finishing on the release would stop and immediately
+// restart recording on every repeat (visible flicker). A press/repeat within
+// this window cancels the pending stop.
+const RELEASE_DEBOUNCE_MS = 120
+
 // How long (ms) to keep a focus-mode session alive without any speech
 // before tearing it down and transcribing what was captured. Re-arms on
 // the next focus cycle (blur → refocus).
@@ -187,6 +194,11 @@ export function useVoice({
   // a false release.
   const seenRepeatRef = useRef(false)
   const repeatFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  )
+  // Pending stop from a key-release event, cancelled if the key is pressed
+  // again within RELEASE_DEBOUNCE_MS (see stopHold).
+  const pendingReleaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   )
   // True when the current recording session was started by terminal focus
@@ -240,6 +252,10 @@ export function useVoice({
     if (repeatFallbackTimerRef.current) {
       clearTimeout(repeatFallbackTimerRef.current)
       repeatFallbackTimerRef.current = null
+    }
+    if (pendingReleaseTimerRef.current) {
+      clearTimeout(pendingReleaseTimerRef.current)
+      pendingReleaseTimerRef.current = null
     }
     if (focusSilenceTimerRef.current) {
       clearTimeout(focusSilenceTimerRef.current)
@@ -573,6 +589,13 @@ export function useVoice({
         return
       }
 
+      // A press/repeat right after a release means the key is still held
+      // (release+press repeat encoding) — cancel the pending stop.
+      if (pendingReleaseTimerRef.current) {
+        clearTimeout(pendingReleaseTimerRef.current)
+        pendingReleaseTimerRef.current = null
+      }
+
       // In focus mode, recording is driven by terminal focus, not keypresses.
       if (focusTriggeredRef.current) {
         // Active focus recording — ignore key events (session ends on blur).
@@ -679,24 +702,32 @@ export function useVoice({
   // via useKeyRelease). Unlike the repeat-timing heuristic in handleKeyEvent
   // — which infers release from a gap between auto-repeats and is flaky
   // across terminals — this is a definitive "the user let go" signal. Finish
-  // the recording immediately and clear the fallback timers so they can't
-  // also fire. No-op unless we're mid key-hold recording (focus-mode
+  // the recording and clear the fallback timers so they can't also fire.
+  // The stop is deferred by RELEASE_DEBOUNCE_MS: if handleKeyEvent sees
+  // another press in that window the key is still held and the stop is
+  // cancelled. No-op unless we're mid key-hold recording (focus-mode
   // sessions end on blur, not key release; processing/idle have nothing to
   // stop).
   const stopHold = useCallback((): void => {
     if (focusTriggeredRef.current) return
-    if (releaseTimerRef.current) {
-      clearTimeout(releaseTimerRef.current)
-      releaseTimerRef.current = null
-    }
-    if (repeatFallbackTimerRef.current) {
-      clearTimeout(repeatFallbackTimerRef.current)
-      repeatFallbackTimerRef.current = null
-    }
-    if (stateRef.current === 'recording') {
-      logForDebugging('[voice] Key release — finishing hold recording')
-      finishRecording()
-    }
+    if (stateRef.current !== 'recording') return
+    if (pendingReleaseTimerRef.current) return
+    pendingReleaseTimerRef.current = setTimeout(() => {
+      pendingReleaseTimerRef.current = null
+      if (focusTriggeredRef.current) return
+      if (releaseTimerRef.current) {
+        clearTimeout(releaseTimerRef.current)
+        releaseTimerRef.current = null
+      }
+      if (repeatFallbackTimerRef.current) {
+        clearTimeout(repeatFallbackTimerRef.current)
+        repeatFallbackTimerRef.current = null
+      }
+      if (stateRef.current === 'recording') {
+        logForDebugging('[voice] Key release — finishing hold recording')
+        finishRecording()
+      }
+    }, RELEASE_DEBOUNCE_MS)
   }, [])
 
   // Cleanup only when disabled or unmounted - NOT on state changes
