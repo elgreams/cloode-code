@@ -67,7 +67,7 @@ function matchesKeyboardEvent(e: KeyboardEvent, target: ParsedKeystroke): boolea
 // lookup returns null — that means the user null-unbound or reassigned
 // space, and falling back to space would pick a dead or conflicting key.
 const DEFAULT_VOICE_KEYSTROKE: ParsedKeystroke = {
-  key: 'z',
+  key: 'c',
   ctrl: false,
   alt: true,
   shift: false,

@@ -93,11 +93,11 @@ export const DEFAULT_BINDINGS: KeybindingBlock[] = [
       // protocol's "report event types" flag — bare text keys aren't
       // reported as escape codes, so they have no release event and
       // hold-detection would fall back to the flaky cross-terminal repeat-
-      // timing heuristic. alt+z is unclaimed on every platform and avoids
+      // timing heuristic. alt+c is unclaimed by other bindings and avoids
       // the ctrl+z=suspend (Unix) and ctrl+x=chord-prefix conflicts. To
       // rebind, add a voice:pushToTalk entry (last wins); to disable,
       // use /voice.
-      'alt+z': 'voice:pushToTalk',
+      'alt+c': 'voice:pushToTalk',
     },
   },
   {
