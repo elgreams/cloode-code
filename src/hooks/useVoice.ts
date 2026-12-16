@@ -145,12 +145,21 @@ const RELEASE_TIMEOUT_MS = 200
 const REPEAT_FALLBACK_MS = 600
 export const FIRST_PRESS_FALLBACK_MS = 2000
 
-// Grace period (ms) before acting on a Kitty key-release event. Some
-// terminals (Windows Terminal's KKP implementation) report auto-repeat as a
-// release+press pair; finishing on the release would stop and immediately
-// restart recording on every repeat (visible flicker). A press/repeat within
-// this window cancels the pending stop.
+// Grace period (ms) before acting on a Kitty key-release event. Defensive
+// against terminals that encode auto-repeat as a release+press pair:
+// finishing on the release would stop and immediately restart recording on
+// every repeat. A press/repeat within this window cancels the pending stop.
 const RELEASE_DEBOUNCE_MS = 120
+
+// After a key-hold session fails to record (recorder missing or exits at
+// once, e.g. no input device), further events from the same hold are
+// swallowed instead of retrying — each retry would fail again and voice
+// would flicker on/off for as long as the key is held. The latch lasts
+// DEAD_HOLD_INITIAL_MS after the failure (covers the OS initial repeat
+// delay), then DEAD_HOLD_REPEAT_MS after each subsequent repeat. A real
+// key-release event clears it immediately.
+const DEAD_HOLD_INITIAL_MS = FIRST_PRESS_FALLBACK_MS
+const DEAD_HOLD_REPEAT_MS = 300
 
 // How long (ms) to keep a focus-mode session alive without any speech
 // before tearing it down and transcribing what was captured. Re-arms on
@@ -201,6 +210,12 @@ export function useVoice({
   const pendingReleaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   )
+  // Non-null while the hold key is still down after its session failed (the
+  // recorder couldn't start or died on its own). Auto-repeats re-arm it
+  // instead of starting a new session — otherwise every repeat restarts a
+  // recorder that immediately dies again and voice flickers on/off. Cleared
+  // by a key release (stopHold) or a gap in repeats longer than the timeout.
+  const deadHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // True when the current recording session was started by terminal focus
   // (not by a keypress). Focus-driven sessions end on blur, not key release.
   const focusTriggeredRef = useRef(false)
@@ -257,6 +272,10 @@ export function useVoice({
       clearTimeout(pendingReleaseTimerRef.current)
       pendingReleaseTimerRef.current = null
     }
+    if (deadHoldTimerRef.current) {
+      clearTimeout(deadHoldTimerRef.current)
+      deadHoldTimerRef.current = null
+    }
     if (focusSilenceTimerRef.current) {
       clearTimeout(focusSilenceTimerRef.current)
       focusSilenceTimerRef.current = null
@@ -271,6 +290,28 @@ export function useVoice({
       return { ...prev, voiceInterimTranscript: '', voiceAudioLevels: [] }
     })
   }, [setVoiceState])
+
+  // Latch (or extend) the failed-hold state. Expires after `ms` without a
+  // further key event, i.e. once the key has evidently been released.
+  function armDeadHold(ms: number): void {
+    if (deadHoldTimerRef.current) clearTimeout(deadHoldTimerRef.current)
+    deadHoldTimerRef.current = setTimeout(
+      ref => {
+        ref.current = null
+      },
+      ms,
+      deadHoldTimerRef,
+    )
+  }
+
+  // Tear down a session that failed to record. For key-hold sessions, latch
+  // so the still-held key's auto-repeats don't immediately retry.
+  function failHold(): void {
+    const keyHold = !focusTriggeredRef.current
+    cleanup()
+    updateState('idle')
+    if (keyHold) armDeadHold(DEAD_HOLD_INITIAL_MS)
+  }
 
   function finishRecording(): void {
     logForDebugging(
@@ -495,8 +536,7 @@ export function useVoice({
       onErrorRef.current?.(
         availability.reason ?? 'Audio recording is not available.',
       )
-      cleanup()
-      updateState('idle')
+      failHold()
       return
     }
 
@@ -533,13 +573,20 @@ export function useVoice({
         audioLevelsRef.current = snapshot
         setVoiceState(prev => ({ ...prev, voiceAudioLevels: snapshot }))
       },
-      () => {
+      (error?: string) => {
         // External end (e.g. device error) - treat as stop. Ignore a stale
         // recorder's close (killed when a newer session started).
         if (sessionGenRef.current !== myGen) return
-        if (stateRef.current === 'recording') {
-          finishRecording()
+        if (stateRef.current !== 'recording') return
+        if (error && chunksRef.current.length === 0) {
+          // Recorder died before capturing anything — report it and latch the
+          // hold so auto-repeats of the still-held key don't retry in a loop.
+          logForDebugging(`[voice] Recorder failed: ${error}`)
+          onErrorRef.current?.(error)
+          failHold()
+          return
         }
+        finishRecording()
       },
       { silenceDetection: false },
     )
@@ -550,8 +597,7 @@ export function useVoice({
       onErrorRef.current?.(
         'Failed to start audio capture. Check that your microphone is accessible.',
       )
-      cleanup()
-      updateState('idle')
+      failHold()
       setVoiceState(prev => ({
         ...prev,
         voiceError: 'Recording failed — no audio tool found',
@@ -594,6 +640,13 @@ export function useVoice({
       if (pendingReleaseTimerRef.current) {
         clearTimeout(pendingReleaseTimerRef.current)
         pendingReleaseTimerRef.current = null
+      }
+
+      // This hold already failed to record — swallow its auto-repeats until
+      // the key is released rather than restarting a recorder in a loop.
+      if (deadHoldTimerRef.current) {
+        armDeadHold(DEAD_HOLD_REPEAT_MS)
+        return
       }
 
       // In focus mode, recording is driven by terminal focus, not keypresses.
@@ -709,6 +762,11 @@ export function useVoice({
   // sessions end on blur, not key release; processing/idle have nothing to
   // stop).
   const stopHold = useCallback((): void => {
+    // The key was physically released — a failed hold no longer needs latching.
+    if (deadHoldTimerRef.current) {
+      clearTimeout(deadHoldTimerRef.current)
+      deadHoldTimerRef.current = null
+    }
     if (focusTriggeredRef.current) return
     if (stateRef.current !== 'recording') return
     if (pendingReleaseTimerRef.current) return

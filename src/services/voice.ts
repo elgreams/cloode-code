@@ -84,11 +84,21 @@ function hasCommand(cmd: string): boolean {
   // code is irrelevant — an unrecognized --version still means cmd exists.
   // On Windows, Node's spawn does no PATHEXT resolution without a shell, so
   // `rec` would not resolve to `rec.exe` — use shell:true there so PATH +
-  // PATHEXT lookup matches what the user sees in their terminal.
+  // PATHEXT lookup matches what the user sees in their terminal. The shell
+  // itself always spawns, so result.error is never set there — a missing
+  // command shows up as cmd.exe's "not recognized" exit status 1 instead.
+  // Use `where` (no shell; exit 0 iff found on PATH via PATHEXT).
+  if (process.platform === 'win32') {
+    const result = spawnSync('where', [cmd], {
+      stdio: 'ignore',
+      timeout: 3000,
+      windowsHide: true,
+    })
+    return result.error === undefined && result.status === 0
+  }
   const result = spawnSync(cmd, ['--version'], {
     stdio: 'ignore',
     timeout: 3000,
-    shell: process.platform === 'win32',
   })
   return result.error === undefined
 }
@@ -312,11 +322,17 @@ export async function checkRecordingAvailability(): Promise<RecordingAvailabilit
   }
 
   // On Windows, fall back to SoX when the native module can't load. The
-  // recorder (sox.exe) is auto-provisioned on first /voice enable, and a
-  // system sox/rec works too. Either way recording is considered available;
-  // if nothing is on disk yet, the /voice command downloads it before use.
+  // recorder (sox.exe) is auto-provisioned on /voice enable (which runs before
+  // this check), and a system sox/rec works too.
   if (process.platform === 'win32') {
-    return { available: true, reason: null }
+    if (getProvisionedSox() || hasCommand('sox') || hasCommand('rec')) {
+      return { available: true, reason: null }
+    }
+    return {
+      available: false,
+      reason:
+        'Voice mode needs SoX to record audio on Windows, and it could not be downloaded. Run /voice again to retry, or install SoX and add it to PATH.',
+    }
   }
 
   const wslNoAudioReason =
@@ -372,7 +388,9 @@ let nativeRecordingActive = false
 
 export async function startRecording(
   onData: (chunk: Buffer) => void,
-  onEnd: () => void,
+  // `error` is set when the recorder died on its own (e.g. no input device)
+  // rather than being stopped via stopRecording().
+  onEnd: (error?: string) => void,
   options?: { silenceDetection?: boolean },
 ): Promise<boolean> {
   logForDebugging(`[voice] startRecording called, platform=${process.platform}`)
@@ -459,7 +477,7 @@ function resolveSoxRecorder(): { cmd: string; inputArgs: string[] } {
 
 function startSoxRecording(
   onData: (chunk: Buffer) => void,
-  onEnd: () => void,
+  onEnd: (error?: string) => void,
   options?: { silenceDetection?: boolean },
 ): Promise<boolean> {
   const useSilenceDetection = options?.silenceDetection !== false
@@ -526,8 +544,12 @@ function startSoxRecording(
     onData(chunk)
   })
 
-  // Consume stderr to prevent backpressure
-  child.stderr?.on('data', () => {})
+  // Drain stderr (prevents backpressure) and keep the tail so an early exit
+  // — no input device, bad args — can be reported instead of silently ending.
+  let stderr = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString()).slice(-2000)
+  })
 
   // Resolve only once we know the spawn outcome: 'spawn' fires when the child
   // process actually launched, 'error' when it couldn't (binary missing, device
@@ -541,9 +563,27 @@ function startSoxRecording(
         resolve(true)
       }
     })
-    child.on('close', () => {
+    child.on('close', (code, signal) => {
+      const killedByUs = activeRecorder !== child
       if (activeRecorder === child) {
         activeRecorder = null
+      }
+      if (!killedByUs) {
+        logForDebugging(
+          `[voice] SoX exited on its own (code=${String(code)} signal=${String(signal)}): ${stderr.trim()}`,
+        )
+        // SoX errors look like "<path>\sox.exe FAIL sox: Sorry, there is no
+        // default audio device configured" — keep only the reason.
+        const reason = (stderr.trim().split('\n').pop() ?? '')
+          .replace(/^.*?\bFAIL\s+\S+:\s*/, '')
+          .replace(/^Sorry,\s*/i, '')
+          .trim()
+        onEnd(
+          reason
+            ? `Microphone unavailable: ${reason}`
+            : `Audio recorder (SoX) exited with code ${String(code)}`,
+        )
+        return
       }
       onEnd()
     })
