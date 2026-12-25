@@ -19,7 +19,8 @@
     "compile": "bun run ./scripts/build.ts --compile",
     "compile:windows": "bun run ./scripts/build.ts --compile --target=windows --feature=POWERSHELL_AUTO_MODE",
     "dev": "bun run ./src/entrypoints/cli.tsx",
-    "smoke": "bun run ./scripts/smoke.ts"
+    "smoke": "bun run ./scripts/smoke.ts",
+    "typecheck": "bun run ./scripts/typecheck.ts"
   },
   "dependencies": {
     "@alcalzone/ansi-tokenize": "^0.3.2",
@@ -119,6 +120,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.4",
     "typescript": "^6.0.3"
   },
   "overrides": {
