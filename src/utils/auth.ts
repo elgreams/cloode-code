@@ -1620,7 +1620,13 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
         ? undefined
         : lockedTokens.scopes,
     })
-    saveOAuthTokensIfNeeded(refreshedTokens)
+    // /account use may have switched accounts while the refresh was in flight.
+    // Don't overwrite the new account's login with the old one's token.
+    getClaudeAIOAuthTokens.cache?.clear?.()
+    clearKeychainCache()
+    const liveTokens = await getClaudeAIOAuthTokensAsync()
+    const switched = liveTokens?.refreshToken !== lockedTokens.refreshToken
+    if (!switched) saveOAuthTokensIfNeeded(refreshedTokens)
     // Keep the matching multi-account snapshot current across a refresh. Match
     // by the OLD refresh token (the one we just rotated) — NOT the active
     // pointer or email, both of which misattribute during a /login to a
@@ -1640,7 +1646,7 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
       // dead refresh token, so a later `/account use` replays a revoked token.
       // Fall back to keying by the live identity (oauthAccount uuid), which
       // during a refresh is the account being refreshed.
-      if (!matched) {
+      if (!matched && !switched) {
         const liveUuid = getGlobalConfig().oauthAccount?.accountUuid
         if (liveUuid) syncSavedAccountByUuid(liveUuid, refreshedTokens)
       }

@@ -312,13 +312,15 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
       '-h': 'none', // Help
       '-k': 'none', // Emulate apropos
       '--apropos': 'none', // Same as -k
-      '-l': 'string', // Local file (safe for reading, Linux only)
       '-w': 'none', // Display location instead of content
 
       // Safe formatting options
       '-S': 'string', // Restrict manual sections
       '-s': 'string', // Same as -S for whatis/apropos mode
     },
+    // `man ./file` reads that file without a path check
+    additionalCommandIsDangerousCallback: (_command, args) =>
+      args.some(arg => arg.includes('/')),
   },
   // help command - only allow bash builtin help flags to prevent attacks when
   // help is aliased to man (e.g., in oh-my-zsh common-aliases plugin).
@@ -1232,10 +1234,8 @@ function getCommandAllowlist(): Record<string, CommandConfig> {
 const SAFE_TARGET_COMMANDS_FOR_XARGS = [
   'echo', // Output only, no dangerous flags
   'printf', // xargs runs /usr/bin/printf (binary), not bash builtin — no -v support
-  'wc', // Read-only counting, no dangerous flags
-  'grep', // Read-only search, no dangerous flags
-  'head', // Read-only, no dangerous flags
-  'tail', // Read-only (including -f follow), no dangerous flags
+  // Not grep/head/tail/wc: their file arguments come from stdin, so path rules
+  // can't check them (`echo ~/.ssh/id_rsa | xargs head`).
 ]
 
 /**

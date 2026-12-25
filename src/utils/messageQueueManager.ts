@@ -1,3 +1,4 @@
+import { redactSecretCommand } from '../history.js'
 import { feature } from 'bun:bundle'
 import type { ContentBlockParam } from '@anthropic-ai/sdk/resources/messages.mjs'
 import type { Permutations } from 'src/types/utils.js'
@@ -130,7 +131,9 @@ export function enqueue(command: QueuedCommand): void {
   notifySubscribers()
   logOperation(
     'enqueue',
-    typeof command.value === 'string' ? command.value : undefined,
+    typeof command.value === 'string'
+      ? redactSecretCommand(command.value)
+      : undefined,
   )
 }
 
@@ -144,7 +147,9 @@ export function enqueuePendingNotification(command: QueuedCommand): void {
   notifySubscribers()
   logOperation(
     'enqueue',
-    typeof command.value === 'string' ? command.value : undefined,
+    typeof command.value === 'string'
+      ? redactSecretCommand(command.value)
+      : undefined,
   )
 }
 
@@ -471,7 +476,9 @@ export function popAllEditable(
   for (const command of editable) {
     logOperation(
       'popAll',
-      typeof command.value === 'string' ? command.value : undefined,
+      typeof command.value === 'string'
+      ? redactSecretCommand(command.value)
+      : undefined,
     )
   }
 

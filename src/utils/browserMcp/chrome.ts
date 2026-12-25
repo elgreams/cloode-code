@@ -98,8 +98,8 @@ function resolveChromePath(): string | undefined {
 
 export type LaunchedChrome = {
   proc: ChildProcess
-  port: number
-  browserWSEndpoint: string
+  /** Only on Windows; elsewhere CDP runs over fds 3 and 4 of `proc`. */
+  browserWSEndpoint?: string
 }
 
 // We record the launched Chrome's PID here so a later launch can evict it. The
@@ -270,12 +270,12 @@ async function readDevToolsPort(
 }
 
 /**
- * Launch the user's installed Chrome with a TCP remote-debugging port and a
- * persistent profile, then resolve its browser-level WebSocket endpoint.
+ * Launch the user's installed Chrome with a persistent profile and a DevTools
+ * connection.
  *
- * Uses `--remote-debugging-port` (TCP), NOT `--remote-debugging-pipe`: the pipe
- * relies on inherited fds 3/4 which Bun-on-Windows does not pass to children.
- * A plain port spawn has no extra fds, so it works under Bun on every OS.
+ * SECURITY: a `--remote-debugging-port` has no authentication, so any local
+ * process could control the logged-in browser. Use the private pipe instead,
+ * except on Windows, where Bun doesn't pass fds 3/4 to children.
  */
 export async function launchChrome(): Promise<LaunchedChrome> {
   const exe = resolveChromePath()
@@ -286,15 +286,17 @@ export async function launchChrome(): Promise<LaunchedChrome> {
     )
   }
   const profile = getBrowserProfileDir()
-  mkdirSync(profile, { recursive: true })
+  mkdirSync(profile, { recursive: true, mode: 0o700 })
   // A stale port file from a crashed prior run would be read as a live port.
   rmSync(join(profile, 'DevToolsActivePort'), { force: true })
   // Evict any orphaned Chrome from a crashed session so we launch a fresh
   // instance instead of handing off to it (which never writes the port file).
   reapOrphanChrome(profile)
 
+  const usePipe = process.platform !== 'win32'
   const args = [
-    '--remote-debugging-port=0', // 0 → Chrome picks a free port, written to DevToolsActivePort
+    // Port 0 → Chrome picks a free port, written to DevToolsActivePort
+    usePipe ? '--remote-debugging-pipe' : '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
     '--no-first-run',
     '--no-default-browser-check',
@@ -308,7 +310,9 @@ export async function launchChrome(): Promise<LaunchedChrome> {
   ]
   logForDebugging(`[browser] launching ${exe}`)
   const proc = spawn(exe, args, {
-    stdio: ['ignore', 'ignore', 'pipe'],
+    stdio: usePipe
+      ? ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']
+      : ['ignore', 'ignore', 'pipe'],
     // Detach so a hung Chrome can't keep our process group alive; we still hold
     // the handle and kill it explicitly on shutdown.
     detached: false,
@@ -333,6 +337,12 @@ export async function launchChrome(): Promise<LaunchedChrome> {
     writeFileSync(chromePidFile(profile), String(proc.pid), 'utf8')
   }
 
+  if (usePipe) {
+    // Commands sent before Chrome is ready wait in the pipe.
+    await Promise.race([new Promise(r => setTimeout(r, 200)), spawnFailed])
+    return { proc }
+  }
+
   const port = await Promise.race([
     readDevToolsPort(profile, 30_000),
     spawnFailed,
@@ -345,5 +355,5 @@ export async function launchChrome(): Promise<LaunchedChrome> {
     throw new Error('Chrome did not report a browser WebSocket endpoint')
   }
   logForDebugging(`[browser] chrome debug port ${port}`)
-  return { proc, port, browserWSEndpoint }
+  return { proc, browserWSEndpoint }
 }

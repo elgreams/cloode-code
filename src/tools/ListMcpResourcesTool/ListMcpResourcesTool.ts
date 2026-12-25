@@ -1,3 +1,4 @@
+import { getDenyRuleForMcpServer } from '../../utils/permissions/permissions.js'
 import { z } from 'zod/v4'
 import {
   ensureConnectedClient,
@@ -63,8 +64,12 @@ export const ListMcpResourcesTool = buildTool({
   get outputSchema(): OutputSchema {
     return outputSchema()
   },
-  async call(input, { options: { mcpClients } }) {
+  async call(input, { options: { mcpClients: allClients }, getAppState }) {
     const { server: targetServer } = input
+    const permissions = getAppState().toolPermissionContext
+    const mcpClients = allClients.filter(
+      client => !getDenyRuleForMcpServer(permissions, client.name),
+    )
 
     const clientsToProcess = targetServer
       ? mcpClients.filter(client => client.name === targetServer)

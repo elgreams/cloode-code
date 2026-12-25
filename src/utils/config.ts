@@ -1446,7 +1446,7 @@ function saveConfigWithLock<A extends object>(
 
       if (shouldCreateBackup) {
         const backupPath = join(backupDir, `${fileBase}.backup.${Date.now()}`)
-        fs.copyFileSync(file, backupPath)
+        writeBackupWithoutSecrets(file, backupPath)
       }
 
       // Clean up old backups, keeping only the 5 most recent
@@ -1530,6 +1530,55 @@ export function enableConfigs(): void {
  */
 function getConfigBackupDir(): string {
   return join(getClaudeConfigHomeDir(), 'backups')
+}
+
+/** Backups outlive logout, so leave logins and keys out of them. */
+function writeBackupWithoutSecrets(file: string, backupPath: string): void {
+  const fs = getFsImplementation()
+  const config = safeParseJSON(
+    stripBOM(fs.readFileSync(file, { encoding: 'utf-8' })),
+    false,
+  ) as Partial<GlobalConfig> | null
+  if (!config || typeof config !== 'object') {
+    fs.copyFileSync(file, backupPath)
+    return
+  }
+  const {
+    savedAnthropicAccounts: _accounts,
+    codexOAuth: _codex,
+    primaryApiKey: _key,
+    openAICompatProviders,
+    ...rest
+  } = config
+  writeFileSyncAndFlush_DEPRECATED(
+    backupPath,
+    jsonStringify(
+      {
+        ...rest,
+        ...(openAICompatProviders && {
+          openAICompatProviders: openAICompatProviders.map(
+            ({ apiKey: _apiKey, ...provider }) => provider,
+          ),
+        }),
+      },
+      null,
+      2,
+    ),
+    { encoding: 'utf-8', mode: 0o600 },
+  )
+}
+
+export function deleteConfigBackups(): void {
+  const fs = getFsImplementation()
+  const dir = getConfigBackupDir()
+  const prefix = `${basename(getGlobalClaudeFile())}.backup.`
+  try {
+    for (const name of fs.readdirStringSync(dir)) {
+      if (name.startsWith(prefix)) fs.unlinkSync(join(dir, name))
+    }
+  } catch (e) {
+    logForDebugging(`Failed to delete config backups: ${e}`, { level: 'error' })
+  }
 }
 
 /**

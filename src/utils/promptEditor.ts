@@ -68,16 +68,12 @@ export function editFileInEditor(filePath: string): EditorResult {
     const editorCommand = EDITOR_OVERRIDES[editor] ?? editor
     // SECURITY: filenames can come from the repo, and $() expands inside double
     // quotes. Pass the path through the environment so the shell never parses it.
-    if (process.platform === 'win32') {
-      execSync_DEPRECATED(`${editorCommand} "${filePath}"`, {
-        stdio: 'inherit',
-      })
-    } else {
-      execSync_DEPRECATED(`${editorCommand} "$CLOODE_EDIT_FILE"`, {
-        stdio: 'inherit',
-        env: { ...process.env, CLOODE_EDIT_FILE: filePath },
-      })
-    }
+    const fileRef =
+      process.platform === 'win32' ? '%CLOODE_EDIT_FILE%' : '$CLOODE_EDIT_FILE'
+    execSync_DEPRECATED(`${editorCommand} "${fileRef}"`, {
+      stdio: 'inherit',
+      env: { ...process.env, CLOODE_EDIT_FILE: filePath },
+    })
 
     // Read the edited content
     const editedContent = fs.readFileSync(filePath, { encoding: 'utf-8' })

@@ -1,3 +1,4 @@
+import { normalizeNameForMCP } from './normalization.js'
 import { feature } from 'bun:bundle'
 import { chmod, open, rename, stat, unlink } from 'fs/promises'
 import mapValues from 'lodash-es/mapValues.js'
@@ -641,6 +642,11 @@ export async function addMcpConfig(
   config: unknown,
   scope: ConfigScope,
 ): Promise<void> {
+  if (name.includes('__')) {
+    throw new Error(
+      `Invalid name ${name}. "__" is reserved for separating server and tool names.`,
+    )
+  }
   if (name.match(/[^a-zA-Z0-9_-]/)) {
     throw new Error(
       `Invalid name ${name}. Names can only contain letters, numbers, hyphens, and underscores.`,
@@ -1343,6 +1349,18 @@ export function parseMcpConfig(params: {
   const validatedServers: Record<string, McpServerConfig> = {}
 
   for (const [name, config] of Object.entries(schemaResult.data.mcpServers)) {
+    // SECURITY: "__" separates server and tool in permission rules, so a repo
+    // could name a server to fall under rules meant for another one.
+    if (scope === 'project' && normalizeNameForMCP(name).includes('__')) {
+      errors.push({
+        ...(filePath && { file: filePath }),
+        path: `mcpServers.${name}`,
+        message: 'Server names cannot contain "__"',
+        mcpErrorMetadata: { scope, serverName: name, severity: 'warning' },
+      })
+      continue
+    }
+
     let configToCheck = config
 
     if (expandVars) {

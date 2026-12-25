@@ -1,3 +1,4 @@
+import type { Readable, Writable } from 'stream'
 import type { ChildProcess } from 'node:child_process'
 import { CdpClient, type CdpEvent } from './cdp.js'
 import { launchChrome } from './chrome.js'
@@ -82,7 +83,11 @@ export class BrowserSession {
     const { proc, browserWSEndpoint } = await launchChrome()
     this.proc = proc
     const cdp = new CdpClient()
-    await cdp.connect(browserWSEndpoint)
+    if (browserWSEndpoint) {
+      await cdp.connect(browserWSEndpoint)
+    } else {
+      cdp.connectPipe(proc.stdio[3] as Writable, proc.stdio[4] as Readable)
+    }
     this.cdp = cdp
     cdp.onEvent(ev => this.onEvent(ev))
 

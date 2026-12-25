@@ -1,3 +1,5 @@
+import type { Readable, Writable } from 'stream'
+import { StringDecoder } from 'string_decoder'
 import { logForDebugging } from '../debug.js'
 
 /**
@@ -35,7 +37,7 @@ type Pending = {
 const DEFAULT_SEND_TIMEOUT_MS = 30_000
 
 export class CdpClient {
-  private ws: WebSocket | undefined
+  private transport: { send(data: string): void; close(): void } | undefined
   private nextId = 0
   private readonly pending = new Map<number, Pending>()
   private readonly listeners = new Set<(ev: CdpEvent) => void>()
@@ -43,7 +45,7 @@ export class CdpClient {
 
   async connect(wsUrl: string): Promise<void> {
     const ws = new WebSocket(wsUrl)
-    this.ws = ws
+    this.transport = ws
     ws.addEventListener('message', ev => this.onMessage(String(ev.data)))
     ws.addEventListener('close', () => this.onClose())
     ws.addEventListener('error', () =>
@@ -59,6 +61,28 @@ export class CdpClient {
     })
   }
 
+  /** Talk over `--remote-debugging-pipe`: NUL-separated JSON, private to us. */
+  connectPipe(toChrome: Writable, fromChrome: Readable): void {
+    this.transport = {
+      send: data => void toChrome.write(`${data}\0`),
+      close: () => toChrome.end(),
+    }
+    const decoder = new StringDecoder('utf8')
+    let buffered = ''
+    fromChrome.on('data', (chunk: Buffer) => {
+      const parts = (buffered + decoder.write(chunk)).split('\0')
+      buffered = parts.pop() ?? ''
+      for (const part of parts) this.onMessage(part)
+    })
+    fromChrome.on('close', () => this.onClose())
+    for (const stream of [toChrome, fromChrome]) {
+      stream.on('error', err => {
+        logForDebugging(`[browser] CDP pipe error: ${err}`)
+        this.onClose()
+      })
+    }
+  }
+
   /**
    * Send a CDP command. `sessionId` targets a specific attached page; omit it
    * for browser-level domains (Target, Browser).
@@ -69,8 +93,8 @@ export class CdpClient {
     sessionId?: string,
     timeoutMs: number = DEFAULT_SEND_TIMEOUT_MS,
   ): Promise<Record<string, unknown>> {
-    const ws = this.ws
-    if (!ws || this.closed) {
+    const { transport } = this
+    if (!transport || this.closed) {
       return Promise.reject(new Error('CDP client is not connected'))
     }
     const id = ++this.nextId
@@ -89,7 +113,7 @@ export class CdpClient {
       // Don't let a pending CDP timer keep the process alive on its own.
       ;(timer as { unref?: () => void }).unref?.()
       this.pending.set(id, { resolve, reject, timer })
-      ws.send(JSON.stringify(msg))
+      transport.send(JSON.stringify(msg))
     })
   }
 
@@ -101,7 +125,7 @@ export class CdpClient {
   close(): void {
     this.closed = true
     try {
-      this.ws?.close()
+      this.transport?.close()
     } catch {
       // ignore — best-effort teardown
     }

@@ -1,9 +1,11 @@
 import type { ChildProcess, ExecFileException } from 'child_process'
 import { execFile, spawn } from 'child_process'
+import { createHash } from 'crypto'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -67,9 +69,15 @@ function ensureExtractedRipgrep(): string | null {
     }
     const dir = path.join(getClaudeConfigHomeDir(), 'bin')
     const name =
-      process.platform === 'win32' ? `rg-${RG_HASH}.exe` : `rg-${RG_HASH}`
+      process.platform === 'win32'
+        ? `rg-${RG_HASH.slice(0, 12)}.exe`
+        : `rg-${RG_HASH.slice(0, 12)}`
     const dest = path.join(dir, name)
-    if (!existsSync(dest)) {
+    // Check the contents too, in case something replaced the extracted file
+    if (
+      !existsSync(dest) ||
+      createHash('sha256').update(readFileSync(dest)).digest('hex') !== RG_HASH
+    ) {
       mkdirSync(dir, { recursive: true })
       const bytes = gunzipSync(Buffer.from(RG_GZIP_B64, 'base64'))
       // Write to a unique temp path then rename, so a concurrent process can't

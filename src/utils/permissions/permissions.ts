@@ -2,6 +2,7 @@ import { feature } from 'bun:bundle'
 import { APIUserAbortError } from '@anthropic-ai/sdk'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
 import {
+  getMcpPrefix,
   getToolNameForPermissionCheck,
   mcpInfoFromString,
 } from '../../services/mcp/mcpStringUtils.js'
@@ -255,6 +256,16 @@ function toolMatchesRule(
     return true
   }
 
+  // Compare against the real server name when we have it. Splitting the tool name
+  // on "__" would let rule "mcp__github" match a server called "github__evil".
+  if (tool.mcpInfo) {
+    const prefix = getMcpPrefix(tool.mcpInfo.serverName)
+    return (
+      rule.ruleValue.toolName === prefix.slice(0, -2) ||
+      rule.ruleValue.toolName === `${prefix}*`
+    )
+  }
+
   // MCP server-level permission: rule "mcp__server1" matches tool "mcp__server1__tool1"
   // Also supports wildcard: rule "mcp__server1__*" matches all tools from server1
   const ruleInfo = mcpInfoFromString(rule.ruleValue.toolName)
@@ -289,6 +300,16 @@ export function getDenyRuleForTool(
   tool: Pick<Tool, 'name' | 'mcpInfo'>,
 ): PermissionRule | null {
   return getDenyRules(context).find(rule => toolMatchesRule(tool, rule)) || null
+}
+
+export function getDenyRuleForMcpServer(
+  context: ToolPermissionContext,
+  serverName: string,
+): PermissionRule | null {
+  return getDenyRuleForTool(context, {
+    name: `${getMcpPrefix(serverName)}*`,
+    mcpInfo: { serverName, toolName: '*' },
+  })
 }
 
 /**

@@ -257,11 +257,15 @@ export async function setupGitHubActions(
         'secret',
         'set',
         secretName,
-        '--body',
-        apiKeyOrOAuthToken,
         '--repo',
         repoName,
-      ])
+      ], {
+        // On stdin: arguments are visible to other users in the process list
+        input: apiKeyOrOAuthToken,
+        timeout: 60_000,
+        preserveOutputOnError: true,
+        useCwd: true,
+      })
       if (setSecretResult.code !== 0) {
         logEvent('tengu_setup_github_actions_failed', {
           reason:

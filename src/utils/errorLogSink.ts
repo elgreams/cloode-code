@@ -91,12 +91,12 @@ function getLogWriter(path: string): JsonlWriter {
       writeFn: (content: string) => {
         try {
           // Happy-path: directory already exists
-          getFsImplementation().appendFileSync(path, content)
+          getFsImplementation().appendFileSync(path, content, { mode: 0o600 })
         } catch {
           // If any error occurs, assume it was due to missing directory
           getFsImplementation().mkdirSync(dir)
           // Retry appending
-          getFsImplementation().appendFileSync(path, content)
+          getFsImplementation().appendFileSync(path, content, { mode: 0o600 })
         }
       },
       flushIntervalMs: 1000,

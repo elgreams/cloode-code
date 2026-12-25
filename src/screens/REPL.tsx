@@ -4358,7 +4358,7 @@ export function REPL({
           const raw = await renderMessagesToPlainText(deferredMessages, tools, w);
           const text = raw.replace(/[ \t]+$/gm, '');
           const path = join(tmpdir(), `cc-transcript-${Date.now()}.txt`);
-          await writeFile(path, text);
+          await writeFile(path, text, { mode: 0o600, flag: 'wx' });
           const opened = openFileInExternalEditor(path);
           setStatus(opened ? `opening ${path}` : `wrote ${path} · no $VISUAL/$EDITOR set`);
         } catch (e) {

@@ -1,3 +1,4 @@
+import { mkdtempSync } from 'fs'
 import { feature } from 'bun:bundle'
 import { randomBytes } from 'crypto'
 import { execa } from 'execa'
@@ -28,6 +29,7 @@ type SupportedPlatform = 'darwin' | 'linux' | 'win32'
 
 // Threshold in characters for when to consider text a "large paste"
 export const PASTE_THRESHOLD = 800
+let screenshotDir: string | undefined
 function getClipboardCommands() {
   const platform = process.platform as SupportedPlatform
 
@@ -37,10 +39,12 @@ function getClipboardCommands() {
     process.env.CLAUDE_CODE_TMPDIR ||
     (platform === 'win32' ? process.env.TEMP || 'C:\\Temp' : '/tmp')
   const screenshotFilename = 'claude_cli_latest_screenshot.png'
+  // Private directory: a fixed name in shared /tmp is readable and predictable
+  screenshotDir ??= mkdtempSync(join(baseTmpDir, 'cloode-image-'))
   const tempPaths: Record<SupportedPlatform, string> = {
-    darwin: join(baseTmpDir, screenshotFilename),
-    linux: join(baseTmpDir, screenshotFilename),
-    win32: join(baseTmpDir, screenshotFilename),
+    darwin: join(screenshotDir, screenshotFilename),
+    linux: join(screenshotDir, screenshotFilename),
+    win32: join(screenshotDir, screenshotFilename),
   }
 
   const screenshotPath = tempPaths[platform] || tempPaths.linux

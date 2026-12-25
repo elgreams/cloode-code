@@ -112,6 +112,16 @@ export function redactSensitiveInfo(text: string): string {
   return redacted;
 }
 
+const SECRET_FIELD = /api[-_]?key|authorization|password|secret|token$/i;
+export function redactDeep(value: unknown): unknown {
+  if (typeof value === 'string') return redactSensitiveInfo(value);
+  if (Array.isArray(value)) return value.map(redactDeep);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, typeof v === 'string' && SECRET_FIELD.test(key) ? '[REDACTED]' : redactDeep(v)]));
+  }
+  return value;
+}
+
 // Get sanitized error logs with sensitive information redacted
 function getSanitizedErrorLogs(): Array<{
   error?: string;
@@ -356,7 +366,7 @@ export function Feedback({
                   {!envInfo.gitState.isClean && ', has local changes'}
                 </Text>
               </Text>}
-            <Text>- Current session transcript</Text>
+            <Text>- Current session transcript, including subagents and the last API request (recognized keys are removed)</Text>
           </Box>
           <Box marginTop={1}>
             <Text wrap="wrap" dimColor>
@@ -541,7 +551,7 @@ async function submitFeedback(data: FeedbackData, signal?: AbortSignal): Promise
       ...authResult.headers
     };
     const response = await axios.post('https://api.anthropic.com/api/claude_cli_feedback', {
-      content: jsonStringify(data)
+      content: jsonStringify(redactDeep(data))
     }, {
       headers,
       timeout: 30000,

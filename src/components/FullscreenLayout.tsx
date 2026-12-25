@@ -1,3 +1,4 @@
+import { dirname } from 'path';
 import { c as _c } from "react/compiler-runtime";
 import figures from 'figures';
 import React, { createContext, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -481,7 +482,9 @@ function _temp3() {
 function _temp2(url) {
   if (url.startsWith("file:")) {
     try {
-      openPath(fileURLToPath(url));
+      // Show the file in its folder: opening it could launch a program, and the
+      // link text may not match the target.
+      openPath(dirname(fileURLToPath(url)));
     } catch {}
   } else {
     openBrowser(url);

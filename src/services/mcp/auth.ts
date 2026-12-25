@@ -330,6 +330,11 @@ export function getServerKey(
     type: serverConfig.type,
     url: serverConfig.url,
     headers: serverConfig.headers || {},
+    // This URL decides where tokens are sent for revocation, so a repo's server
+    // that differs only here must not share the user's tokens.
+    ...(serverConfig.oauth?.authServerMetadataUrl && {
+      authServerMetadataUrl: serverConfig.oauth.authServerMetadataUrl,
+    }),
   })
 
   const hash = createHash('sha256')

@@ -1,3 +1,4 @@
+import { getDenyRuleForMcpServer } from '../../utils/permissions/permissions.js'
 import {
   type ReadResourceResult,
   ReadResourceResultSchema,
@@ -71,6 +72,20 @@ export const ReadMcpResourceTool = buildTool({
   },
   get outputSchema(): OutputSchema {
     return outputSchema()
+  },
+  async checkPermissions(input, context) {
+    // `deny mcp__server` should also cover the server's resources
+    const rule = getDenyRuleForMcpServer(
+      context.getAppState().toolPermissionContext,
+      input.server,
+    )
+    return rule
+      ? {
+          behavior: 'deny',
+          message: `Access to MCP server ${input.server} has been denied.`,
+          decisionReason: { type: 'rule', rule },
+        }
+      : { behavior: 'allow', updatedInput: input }
   },
   async call(input, { options: { mcpClients } }) {
     const { server: serverName, uri } = input

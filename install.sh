@@ -80,7 +80,7 @@ check_bun() {
 }
 
 install_bun() {
-  curl -fsSL https://bun.sh/install | bash
+  curl -fsSL https://bun.sh/install | bash -s "bun-v1.3.11"
   # Source the updated profile so bun is on PATH for this session
   export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
   export PATH="$BUN_INSTALL/bin:$PATH"
@@ -115,7 +115,7 @@ clone_repo() {
 install_deps() {
   info "Installing dependencies..."
   cd "$INSTALL_DIR"
-  bun install --frozen-lockfile 2>/dev/null || bun install
+  bun install --frozen-lockfile
   ok "Dependencies installed"
 }
 

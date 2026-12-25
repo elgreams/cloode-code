@@ -89,6 +89,13 @@ if (-not $gitCmd) {
       if ($asset) {
         $sfx = Join-Path $env:TEMP $asset.name
         Invoke-WebRequest $asset.browser_download_url -OutFile $sfx
+        # We run this file, so check it against the digest GitHub publishes.
+        $expected = "$($asset.digest)" -replace '^sha256:', ''
+        $actual = (Get-FileHash $sfx -Algorithm SHA256).Hash
+        if (-not $expected -or $actual -ne $expected) {
+          Remove-Item $sfx -Force
+          throw "PortableGit checksum mismatch (expected '$expected', got '$actual')"
+        }
         $gitRoot = Join-Path $HOME 'PortableGit'
         Info "Extracting PortableGit to $gitRoot ..."
         # 7-Zip SFX flags: -o<dir> sets the target, -y auto-confirms (silent).
@@ -172,7 +179,7 @@ if (Get-Command bun -ErrorAction SilentlyContinue) {
 if (-not $bunOk) {
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
-  Invoke-RestMethod 'https://bun.sh/install.ps1' | Invoke-Expression
+  & ([scriptblock]::Create((Invoke-RestMethod 'https://bun.sh/install.ps1'))) -Version '1.3.11'
   $ErrorActionPreference = $prev
   # Make bun available on PATH for the rest of this session.
   $bunBin = Join-Path $HOME '.bun\bin'
@@ -215,15 +222,9 @@ Ok "Source: $InstallDir"
 Info "Installing dependencies..."
 Push-Location $InstallDir
 try {
-  bun install --frozen-lockfile 2>$null
-  if ($LASTEXITCODE -ne 0) {
-    # Frozen-lockfile failed (lockfile drift) — retry without it, this time
-    # surfacing diagnostics. Native exit codes don't abort (Stop coupling is
-    # disabled above), so check explicitly rather than letting a failed install
-    # proceed to the build and masquerade as "Build did not produce cli-dev.exe".
-    bun install
-    if ($LASTEXITCODE -ne 0) { Fail "bun install failed (exit $LASTEXITCODE)." }
-  }
+  bun install --frozen-lockfile
+  # Native exit codes don't abort (Stop coupling is disabled above)
+  if ($LASTEXITCODE -ne 0) { Fail "bun install failed (exit $LASTEXITCODE)." }
 } finally { Pop-Location }
 Ok "Dependencies installed"
 

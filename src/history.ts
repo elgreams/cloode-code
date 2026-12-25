@@ -352,13 +352,18 @@ async function flushPromptHistory(retries: number): Promise<void> {
   }
 }
 
+/** Hides the API key in `/provider add <name> [url] <key>`. */
+export function redactSecretCommand(input: string): string {
+  return input.replace(/^(\s*\/provider\s+add)\s[\s\S]*$/i, '$1 ***')
+}
+
 async function addToPromptHistory(
   command: HistoryEntry | string,
 ): Promise<void> {
   const entry =
     typeof command === 'string'
-      ? { display: command, pastedContents: {} }
-      : command
+      ? { display: redactSecretCommand(command), pastedContents: {} }
+      : { ...command, display: redactSecretCommand(command.display) }
 
   const storedPastedContents: Record<number, StoredPastedContent> = {}
   if (entry.pastedContents) {

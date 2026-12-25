@@ -711,7 +711,7 @@ async function writeCacheBreakDiff(
 ): Promise<string | undefined> {
   try {
     const diffPath = getCacheBreakDiffPath()
-    await mkdir(getClaudeTempDir(), { recursive: true })
+    await mkdir(getClaudeTempDir(), { recursive: true, mode: 0o700 })
     const patch = createPatch(
       'prompt-state',
       prevContent,
@@ -719,7 +719,7 @@ async function writeCacheBreakDiff(
       'before',
       'after',
     )
-    await writeFile(diffPath, patch)
+    await writeFile(diffPath, patch, { mode: 0o600 })
     return diffPath
   } catch {
     return undefined

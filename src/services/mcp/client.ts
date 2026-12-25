@@ -759,9 +759,7 @@ export const connectToServer = memoize(
         }
 
         // Redact sensitive headers before logging
-        const wsHeadersForLogging = mapValues(wsHeaders, (value, key) =>
-          key.toLowerCase() === 'authorization' ? '[REDACTED]' : value,
-        )
+        const wsHeadersForLogging = mapValues(wsHeaders, () => '[REDACTED]')
 
         logMCPDebug(
           name,
@@ -852,8 +850,7 @@ export const connectToServer = memoize(
         const headersForLogging = transportOptions.requestInit?.headers
           ? mapValues(
               transportOptions.requestInit.headers as Record<string, string>,
-              (value, key) =>
-                key.toLowerCase() === 'authorization' ? '[REDACTED]' : value,
+              () => '[REDACTED]',
             )
           : undefined
 
