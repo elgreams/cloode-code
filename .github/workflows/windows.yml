@@ -29,6 +29,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Path handling differs on Windows, and pwsh is available here
+      - name: Guardrail tests
+        run: bun test src/security/guardrails-powershell.test.ts
+
       - name: Build (all experimental features)
         run: bun run build:dev:full
 

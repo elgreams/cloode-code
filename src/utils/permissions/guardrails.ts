@@ -1,11 +1,16 @@
-import { homedir } from 'os'
-import { basename, isAbsolute, join, resolve } from 'path'
 import {
   ensureParserInitialized,
   getParserModule,
   type TsNode,
 } from '../bash/bashParser.js'
-import { getPathsForPermissionCheck } from '../fsOperations.js'
+import {
+  absolutePath,
+  comparable,
+  isInside,
+  pathForms,
+  system,
+} from './guardrailPaths.js'
+import { readCmdCommands, readPowerShellCommands } from './guardrailsPowerShell.js'
 
 /**
  * The few things that ask even with --dangerously-skip-permissions, because
@@ -19,6 +24,8 @@ import { getPathsForPermissionCheck } from '../fsOperations.js'
 // Stands in for text we can't know before the command runs, e.g. $(cmd)
 export const UNKNOWN = '\0'
 const MAX_DEPTH = 5
+export const ADMIN_REASON =
+  'This runs a command as administrator, with full control of your computer.'
 
 export type GuardedCommand = {
   argv: string[]
@@ -26,6 +33,8 @@ export type GuardedCommand = {
   cwd: string
   reads: string[]
   writes: string[]
+  /** Set by a reader that already knows this needs a yes */
+  reason?: string
 }
 
 // ─── Reading the command ────────────────────────────────────────────────────
@@ -54,7 +63,7 @@ function resolveWord(
       continue
     }
     if (c === '~' && i === 0 && /^~(\/|$)/.test(text)) {
-      out += homedir()
+      out += system().home
       continue
     }
     if (c === '`' || (c === '$' && text[i + 1] === '(')) {
@@ -79,7 +88,7 @@ function resolveWord(
       const name = ref[1] ?? ref[2] ?? ''
       out +=
         name === 'HOME'
-          ? homedir()
+          ? system().home
           : name === 'PWD'
             ? cwd
             : (vars.get(name) ?? UNKNOWN)
@@ -95,6 +104,7 @@ function resolveWord(
 const WRAPPERS: Record<string, string[]> = {
   sudo: ['-u', '-g', '-h', '-p', '-C', '-T', '-U', '-D', '-R', '-r', '-t'],
   doas: ['-u', '-C'],
+  gsudo: ['-u', '-i'],
   pkexec: ['--user'],
   env: ['-u', '-C', '--chdir', '--unset'],
   nohup: [],
@@ -111,9 +121,14 @@ const WRAPPERS: Record<string, string[]> = {
   exec: ['-a'],
 }
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
-const ROOT_WRAPPERS = new Set(['sudo', 'doas', 'pkexec', 'su'])
+const ROOT_WRAPPERS = new Set(['sudo', 'doas', 'gsudo', 'pkexec', 'su'])
 
-export const programName = (argv: string[]) => basename(argv[0] ?? '')
+export function programName(argv: string[]): string {
+  const name = (argv[0] ?? '').split(/[/\\]/).pop()!
+  return system().windows
+    ? name.toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '')
+    : name
+}
 
 /** The command itself, plus whatever it wraps: `sudo env A=b rm x` → rm x. */
 function unwrap(argv: string[]): string[][] {
@@ -226,9 +241,9 @@ function collect(
           collect(script.replaceAll(UNKNOWN, '${UNKNOWN}'), cwd, found, depth + 1)
         }
         if (name === 'cd' && layer[1] && !layer[1].includes(UNKNOWN)) {
-          cwd = resolve(cwd, layer[1])
+          cwd = absolutePath(layer[1], cwd)
         } else if (name === 'cd' && layer.length === 1) {
-          cwd = homedir()
+          cwd = system().home
         }
       }
     }
@@ -243,9 +258,7 @@ function collect(
 
 // ─── What to ask about ──────────────────────────────────────────────────────
 
-const home = (...parts: string[]) => join(homedir(), ...parts)
-const isInside = (path: string, dir: string) =>
-  path === dir || path.startsWith(dir.endsWith('/') ? dir : `${dir}/`)
+const home = (path: string) => comparable(`${system().home}/${path}`)
 
 function secretPaths(): string[] {
   return [
@@ -267,6 +280,15 @@ function secretPaths(): string[] {
     home('.claude/.credentials.json'),
     home('.claude.json'),
     '/etc/shadow',
+    ...(system().windows
+      ? [
+          'AppData/Roaming/gcloud',
+          'AppData/Roaming/GitHub CLI/hosts.yml',
+          'AppData/Roaming/Microsoft/Credentials',
+          'AppData/Local/Microsoft/Credentials',
+          'AppData/Roaming/Microsoft/Protect',
+        ].map(home)
+      : []),
   ]
 }
 const NOT_SECRET = /\/\.ssh\/(?:known_hosts[^/]*|config|[^/]+\.pub)$/
@@ -290,25 +312,25 @@ function startupPaths(): string[] {
       'Library/LaunchAgents',
       '.ssh/authorized_keys',
       '.ssh/config',
-    ].map(p => home(p)),
-    '/etc',
-    '/Library/LaunchDaemons',
-    '/Library/LaunchAgents',
+    ].map(home),
+    ...(system().windows
+      ? [
+          ...[
+            'Documents/PowerShell',
+            'Documents/WindowsPowerShell',
+            'OneDrive/Documents/PowerShell',
+            'OneDrive/Documents/WindowsPowerShell',
+            'AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup',
+          ].map(home),
+          comparable(system().env.SystemRoot ?? 'C:/Windows'),
+          'C:/ProgramData/Microsoft/Windows/Start Menu/Programs/Startup',
+        ]
+      : ['/etc', '/Library/LaunchDaemons', '/Library/LaunchAgents']),
   ]
 }
 
-/** The path as given and where its symlinks lead. */
-function pathForms(path: string, cwd: string): string[] {
-  if (!path || path.includes(UNKNOWN)) return []
-  const absolute = resolve(cwd, path)
-  try {
-    return [absolute, ...getPathsForPermissionCheck(absolute)]
-  } catch {
-    return [absolute]
-  }
-}
-
 export function secretFileReason(path: string, cwd: string): string | null {
+  if (!path || path.includes(UNKNOWN)) return null
   const hit = pathForms(path, cwd).find(
     p => !NOT_SECRET.test(p) && secretPaths().some(s => isInside(p, s)),
   )
@@ -318,6 +340,7 @@ export function secretFileReason(path: string, cwd: string): string | null {
 }
 
 export function startupFileReason(path: string, cwd: string): string | null {
+  if (!path || path.includes(UNKNOWN)) return null
   const hit = pathForms(path, cwd).find(p =>
     startupPaths().some(s => isInside(p, s)),
   )
@@ -326,8 +349,10 @@ export function startupFileReason(path: string, cwd: string): string | null {
     : null
 }
 
-const tidy = (path: string) =>
-  isInside(path, homedir()) ? `~${path.slice(homedir().length)}` : path
+function tidy(path: string): string {
+  const base = home('')
+  return isInside(path, base) ? `~${path.slice(base.length)}` : path
+}
 
 function deleteReason(
   target: string,
@@ -340,26 +365,35 @@ function deleteReason(
       ? 'This could delete everything on your computer if a variable in it is empty.'
       : null
   }
+  if (target.startsWith('/dev/')) return null
   // `dir/*` empties dir, so judge it as dir
-  const path = resolve(cwd, target.replace(/(^|\/)(?:\*|\.\*|\{.*\})$/, '$1.'))
-  if (path === '/') return 'This will delete everything on your computer.'
-  if (path === homedir()) {
-    return 'This will permanently delete your whole home folder.'
+  const path = comparable(
+    target.replace(/(^|[/\\])(?:\*(?:\.\*)?|\.\*|\{.*\})$/, '$1.'),
+    cwd,
+  )
+  const userHome = home('')
+  if (/^(?:[a-zA-Z]:)?\/$/.test(path)) {
+    return `This will delete everything on ${path === '/' ? 'your computer' : `drive ${path}`}.`
   }
-  if (isInside(homedir(), path)) {
-    return `This will delete ${path}, which contains your home folder.`
+  if (isInside(userHome, path)) {
+    return isInside(path, userHome)
+      ? 'This will permanently delete your whole home folder.'
+      : `This will delete ${path}, which contains your home folder.`
   }
   if (projectDirs.some(dir => isInside(dir, path))) {
     return `This will permanently delete the whole project folder (${tidy(path)}).`
   }
   if (projectDirs.some(dir => isInside(path, dir))) return null
+  const tmp = comparable(system().tmp)
+  if (system().windows && isInside(path, tmp) && !isInside(tmp, path)) {
+    return null
+  }
   if (
     /^(?:\/private)?(?:\/var)?\/tmp\/[^/]/.test(path) &&
-    !isInside(path, homedir())
+    !isInside(path, userHome)
   ) {
     return null
   }
-  if (path.startsWith('/dev/')) return null
   return `This will permanently delete something outside this project (${tidy(path)}).`
 }
 
@@ -444,7 +478,7 @@ export function deletesFiles(argv: string[]): boolean {
     (a, i) =>
       a === '-delete' ||
       (/^-(?:exec|ok)(?:dir)?$/.test(a) &&
-        DELETERS.has(basename(argv[i + 1] ?? ''))),
+        DELETERS.has(programName([argv[i + 1] ?? '']))),
   )
 }
 
@@ -473,6 +507,7 @@ export function writtenPaths({ argv, writes }: GuardedCommand): string[] {
 
 function reasonFor(cmd: GuardedCommand, projectDirs: string[]): string | null {
   const { argv, cwd } = cmd
+  if (cmd.reason) return cmd.reason
   const name = programName(argv)
   const args = argv.slice(1)
 
@@ -487,7 +522,8 @@ function reasonFor(cmd: GuardedCommand, projectDirs: string[]): string | null {
     const roots = args.slice(0, firstFlag === -1 ? undefined : firstFlag)
     for (const target of roots) {
       // `find . -name '*.o' -delete` is normal; only the location matters
-      if (projectDirs.includes(resolve(cwd, target))) continue
+      const root = comparable(target, cwd)
+      if (projectDirs.some(d => isInside(root, d) && isInside(d, root))) continue
       const reason = deleteReason(target, cwd, projectDirs)
       if (reason) return reason
     }
@@ -507,7 +543,7 @@ function reasonFor(cmd: GuardedCommand, projectDirs: string[]): string | null {
       const candidates = [arg, arg.replace(/^@/, ''), arg.replace(/^[^=]*=@?/, '')]
       for (const path of new Set(candidates)) {
         // A bare word is rarely a path, unless we're inside a secret folder
-        if (!/[/.]/.test(path) && !secretFileReason('.', cwd)) continue
+        if (!/[/\\.]/.test(path) && !secretFileReason('.', cwd)) continue
         const reason = secretFileReason(path, cwd)
         if (reason) return reason
       }
@@ -544,8 +580,42 @@ function reasonFromText(command: string): string | null {
     return 'This will permanently delete your home folder or your whole computer.'
   }
   return /(?:^|[;&|(\n])\s*(?:sudo|doas)\s/.test(command)
-    ? 'This runs a command as administrator, with full control of your computer.'
+    ? ADMIN_REASON
     : null
+}
+
+/** Adds the commands inside `powershell -Command "..."`, `cmd /c` and `bash -c`. */
+async function withNested(
+  commands: GuardedCommand[],
+  fromPowerShell: boolean,
+  depth = 0,
+): Promise<GuardedCommand[]> {
+  const all = [...commands]
+  for (const { argv, cwd } of commands) {
+    if (depth >= MAX_DEPTH) break
+    const name = programName(argv)
+    const isPowerShell = name === 'pwsh' || name === 'powershell'
+    let inner: GuardedCommand[] | null = null
+    if (isPowerShell) {
+      const i = argv.findIndex(a => /^[-/]c(?:o\w*)?$/i.test(a))
+      // Windows PowerShell also takes the command without a flag
+      const first = i === -1 ? 1 : i + 1
+      const script = argv.slice(first).join(' ')
+      if (i !== -1 || !/^[-/]|\.ps1\b/i.test(script)) {
+        inner = await readPowerShellCommands(script, cwd)
+      }
+    } else if (name === 'cmd') {
+      const i = argv.findIndex(a => /^\/{1,2}[ck]$/i.test(a))
+      if (i !== -1) inner = readCmdCommands(argv.slice(i + 1).join(' '), cwd)
+    } else if (fromPowerShell && SHELLS.has(name)) {
+      const i = argv.findIndex(a => /^-[a-z]*c$/.test(a))
+      if (i !== -1) inner = await readCommands(argv[i + 1] ?? '', cwd)
+    }
+    if (inner?.length) {
+      all.push(...(await withNested(inner, isPowerShell, depth + 1)))
+    }
+  }
+  return all
 }
 
 /** Why a shell command needs a yes from the user, in plain English, or null. */
@@ -553,16 +623,26 @@ export async function guardrailReason(
   command: string,
   cwd: string,
   projectDirs: string[],
+  shell: 'bash' | 'powershell' = 'bash',
 ): Promise<string | null> {
-  const dirs = projectDirs.filter(isAbsolute).map(dir => resolve(dir))
-  const commands = await readCommands(command, cwd)
-  if (!commands) return reasonFromText(command)
+  const userHome = home('')
+  // Someone working in ~, or with ~ as a git repo, still wants to be asked
+  // before other folders in it are deleted.
+  const dirs = projectDirs
+    .map(dir => comparable(dir))
+    .filter(dir => !isInside(userHome, dir))
+  const found =
+    shell === 'powershell'
+      ? await readPowerShellCommands(command, cwd)
+      : await readCommands(command, cwd)
+  if (!found) return reasonFromText(command)
+  const commands = await withNested(found, shell === 'powershell')
   // A specific reason says more than "runs as administrator"
   for (const cmd of commands) {
     const reason = reasonFor(cmd, dirs)
     if (reason) return reason
   }
   return commands.some(cmd => ROOT_WRAPPERS.has(programName(cmd.argv)))
-    ? 'This runs a command as administrator, with full control of your computer.'
+    ? ADMIN_REASON
     : null
 }

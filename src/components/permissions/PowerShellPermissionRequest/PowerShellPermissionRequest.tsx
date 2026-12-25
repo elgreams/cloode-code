@@ -99,6 +99,7 @@ export function PowerShellPermissionRequest(props: PermissionRequestProps): Reac
   }), []);
   usePermissionRequestLogging(toolUseConfirm, unaryEvent);
   const options = useMemo(() => powershellToolUseOptions({
+    decisionReason: toolUseConfirm.permissionResult.decisionReason,
     suggestions: toolUseConfirm.permissionResult.behavior === 'ask' ? toolUseConfirm.permissionResult.suggestions : undefined,
     onRejectFeedbackChange: setRejectFeedback,
     onAcceptFeedbackChange: setAcceptFeedback,

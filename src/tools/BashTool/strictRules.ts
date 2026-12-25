@@ -1,9 +1,9 @@
-import { resolve } from 'path'
 import type { ToolPermissionContext } from '../../Tool.js'
 import { quote } from '../../utils/bash/shellQuote.js'
 import { getCwd } from '../../utils/cwd.js'
 import { getPathsForPermissionCheck } from '../../utils/fsOperations.js'
 import { matchingRuleForInput } from '../../utils/permissions/filesystem.js'
+import { absolutePath } from '../../utils/permissions/guardrailPaths.js'
 import {
   deletesFiles,
   type GuardedCommand,
@@ -25,7 +25,7 @@ function fileDenyRule(
 ): PermissionRule | null {
   const find = (path: string, type: 'read' | 'edit') => {
     if (path.includes(UNKNOWN)) return null
-    for (const p of getPathsForPermissionCheck(resolve(cmd.cwd, path))) {
+    for (const p of getPathsForPermissionCheck(absolutePath(path, cmd.cwd))) {
       const rule = matchingRuleForInput(p, context, type, 'deny')
       if (rule) return rule
     }

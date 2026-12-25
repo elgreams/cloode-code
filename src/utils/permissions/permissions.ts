@@ -1,6 +1,5 @@
 import { feature } from 'bun:bundle'
 import { APIUserAbortError } from '@anthropic-ai/sdk'
-import { homedir } from 'os'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
 import {
   getMcpPrefix,
@@ -1381,17 +1380,23 @@ async function getGuardrailReason(
   context: ToolPermissionContext,
 ): Promise<string | null> {
   const cwd = getCwd()
-  if (tool.name === BASH_TOOL_NAME && typeof input.command === 'string') {
+  const isPowerShell = tool.name === POWERSHELL_TOOL_NAME
+  if (
+    (isPowerShell || tool.name === BASH_TOOL_NAME) &&
+    typeof input.command === 'string'
+  ) {
     const start = getOriginalCwd()
     const gitRoot = findGitRoot(start)
-    // Someone working in ~, or with ~ as a git repo, still wants to be asked
-    // before other folders in it are deleted.
-    const projectDirs = [
-      start,
-      ...(gitRoot ? [gitRoot] : []),
-      ...context.additionalWorkingDirectories.keys(),
-    ].filter(dir => !`${homedir()}/`.startsWith(`${dir.replace(/\/$/, '')}/`))
-    return guardrailReason(input.command, cwd, projectDirs)
+    return guardrailReason(
+      input.command,
+      cwd,
+      [
+        start,
+        ...(gitRoot ? [gitRoot] : []),
+        ...context.additionalWorkingDirectories.keys(),
+      ],
+      isPowerShell ? 'powershell' : 'bash',
+    )
   }
   if (tool.isMcp || typeof tool.getPath !== 'function') return null
   const path = tool.getPath(input)

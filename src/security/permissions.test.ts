@@ -13,6 +13,7 @@ const savedCwd = process.cwd()
 let fs: typeof import('../utils/permissions/filesystem.js')
 let ctx: any
 
+let restoreState = () => {}
 beforeAll(async () => {
   ;(globalThis as any).MACRO ??= { VERSION: 'test' }
   process.env.CLAUDE_CONFIG_DIR = join(root, 'config')
@@ -27,6 +28,11 @@ beforeAll(async () => {
   process.chdir(repo)
   ;(await import('../utils/config.js')).enableConfigs()
   const state = await import('../bootstrap/state.js')
+  const [originalCwd, cwdState] = [state.getOriginalCwd(), state.getCwdState()]
+  restoreState = () => {
+    state.setOriginalCwd(originalCwd)
+    state.setCwdState(cwdState)
+  }
   state.setOriginalCwd(repo)
   state.setCwdState(repo)
   fs = await import('../utils/permissions/filesystem.js')
@@ -36,6 +42,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   process.chdir(savedCwd)
+  restoreState()
   if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = savedConfigDir
   rmSync(root, { recursive: true, force: true })

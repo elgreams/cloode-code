@@ -1,4 +1,5 @@
 import { POWERSHELL_TOOL_NAME } from '../../../tools/PowerShellTool/toolName.js';
+import type { PermissionDecisionReason } from '../../../utils/permissions/PermissionResult.js';
 import type { PermissionUpdate } from '../../../utils/permissions/PermissionUpdateSchema.js';
 import { shouldShowAlwaysAllowOptions } from '../../../utils/permissions/permissionsLoader.js';
 import type { OptionWithDescription } from '../../CustomSelect/select.js';
@@ -6,6 +7,7 @@ import { generateShellSuggestionsLabel } from '../shellPermissionHelpers.js';
 export type PowerShellToolUseOption = 'yes' | 'yes-apply-suggestions' | 'yes-prefix-edited' | 'no';
 export function powershellToolUseOptions({
   suggestions = [],
+  decisionReason,
   onRejectFeedbackChange,
   onAcceptFeedbackChange,
   yesInputMode = false,
@@ -14,6 +16,7 @@ export function powershellToolUseOptions({
   onEditablePrefixChange
 }: {
   suggestions?: PermissionUpdate[];
+  decisionReason?: PermissionDecisionReason;
   onRejectFeedbackChange: (value: string) => void;
   onAcceptFeedbackChange: (value: string) => void;
   yesInputMode?: boolean;
@@ -85,6 +88,10 @@ export function powershellToolUseOptions({
       label: 'No',
       value: 'no'
     });
+  }
+  // For the rare irreversible things, pressing Enter by reflex should be safe.
+  if (decisionReason?.type === 'safetyCheck' && decisionReason.guardrail) {
+    return options.reverse();
   }
   return options;
 }
