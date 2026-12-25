@@ -61,6 +61,8 @@ export type UserMessage = Base & {
   sourceToolAssistantUUID?: UUID
   sourceToolUseID?: string
   permissionMode?: PermissionMode
+  /** The approved plan, set when plan mode exits with a cleared context. */
+  planContent?: string
   origin?: MessageOrigin
 }
 

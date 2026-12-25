@@ -16,6 +16,7 @@ import { clearClassifierChecking, setClassifierApproval, setYoloClassifierApprov
 import { logForDebugging } from '../utils/debug.js';
 import { AbortError } from '../utils/errors.js';
 import { logError } from '../utils/log.js';
+import type { ClassifierResult } from '../utils/permissions/bashClassifier.js';
 import type { PermissionDecision } from '../utils/permissions/PermissionResult.js';
 import { hasPermissionsToUseTool } from '../utils/permissions/permissions.js';
 import { jsonStringify } from '../utils/slowOperations.js';
@@ -128,7 +129,7 @@ function useCanUseTool(setToolUseConfirmQueue, setToolPermissionContext) {
                   command: string;
                 }).command);
                 if (speculativePromise) {
-                  const raceResult = await Promise.race([speculativePromise.then(_temp), new Promise(_temp2)]);
+                  const raceResult = await Promise.race([speculativePromise.then(_temp), new Promise<{ type: "timeout" }>(_temp2)]);
                   if (ctx.resolveIfAborted(resolve)) {
                     return;
                   }
@@ -189,12 +190,12 @@ function useCanUseTool(setToolUseConfirmQueue, setToolPermissionContext) {
   }
   return t0;
 }
-function _temp2(res) {
+function _temp2(res: (value: { type: "timeout" }) => void) {
   return setTimeout(res, 2000, {
     type: "timeout" as const
   });
 }
-function _temp(r) {
+function _temp(r: ClassifierResult) {
   return {
     type: "result" as const,
     result: r

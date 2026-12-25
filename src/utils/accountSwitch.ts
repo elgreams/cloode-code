@@ -12,6 +12,7 @@
  */
 import { randomUUID } from 'crypto'
 import { resetLimitSignal } from '../services/claudeAiLimits.js'
+import type { SubscriptionType } from '../services/oauth/types.js'
 import { clearOAuthTokenCache, getClaudeAIOAuthTokens } from './auth.js'
 import { getGlobalConfig, saveGlobalConfig } from './config.js'
 import { getSecureStorage } from './secureStorage/index.js'
@@ -150,7 +151,7 @@ export function syncSavedAccountByRefreshToken(
     refreshToken: string
     expiresAt: number
     scopes?: string[]
-    subscriptionType?: string | null
+    subscriptionType?: SubscriptionType | null
     rateLimitTier?: string | null
   },
 ): boolean {
@@ -202,7 +203,7 @@ export function syncSavedAccountByUuid(
     refreshToken: string
     expiresAt: number
     scopes?: string[]
-    subscriptionType?: string | null
+    subscriptionType?: SubscriptionType | null
     rateLimitTier?: string | null
   },
 ): void {

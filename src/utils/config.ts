@@ -11,6 +11,7 @@ import type { McpServerConfig } from '../services/mcp/types.js'
 import type {
   BillingType,
   ReferralEligibilityResponse,
+  SubscriptionType,
 } from '../services/oauth/types.js'
 import { getCwd } from '../utils/cwd.js'
 import { registerCleanup } from './cleanupRegistry.js'
@@ -251,7 +252,7 @@ export type GlobalConfig = {
       refreshToken: string
       expiresAt: number
       scopes?: string[]
-      subscriptionType?: string | null
+      subscriptionType?: SubscriptionType | null
       rateLimitTier?: string | null
     }
     /** Profile info captured at save time, for display. */
