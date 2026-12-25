@@ -29,7 +29,8 @@ jobs:
         run: bun run typecheck
 
       - name: Unit tests
-        run: bun test
+        # Second run: the Bash checker the full build uses
+        run: bun test && bun test --feature=TREE_SITTER_BASH
 
       - name: Build (all experimental features)
         run: bun run build:dev:full

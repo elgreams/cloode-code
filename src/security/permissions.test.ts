@@ -1,3 +1,4 @@
+import { feature } from 'bun:bundle'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -300,4 +301,28 @@ test('scheduled prompts cannot turn on bypass mode', async () => {
   } as any)
   expect(result.shouldQuery).toBe(false)
   expect(result.resultText).toContain("isn't available")
+})
+
+test('assignments, input redirects and unparsable commands need approval', async () => {
+  const needsApproval = [
+    'PATH=./evil && ls',
+    'PATH=./evil; ls',
+    'OPTIND=1/0',
+    'for PATH in ./evil; do ls; done',
+    'for path in ./evil; do ls; done',
+    "REPORTTIME='$(id)'",
+    `cat < ${join(outside, 'secret')}`,
+    `ls ${'a'.repeat(10_001)}`,
+    String.raw`help -m '\x'`,
+    'pyright .',
+  ]
+  for (const c of needsApproval) expect([c.slice(0, 40), await bash(c)]).not.toEqual([c.slice(0, 40), 'allow'])
+  // The legacy checker (shadow mode, not shipped) doesn't cover these
+  if (feature('TREE_SITTER_BASH') && !feature('TREE_SITTER_BASH_SHADOW')) {
+    expect(await bash('ls &&')).not.toBe('allow')
+    const deny = { ...ctx, alwaysDenyRules: { session: [`Read(/${outside}/**)`] } }
+    expect(await bash(`cat < ${join(outside, 'secret')}`, deny)).toBe('deny')
+    writeFileSync(join(repo, 'src/in.txt'), 'x')
+    expect(await bash('cat < src/in.txt')).toBe('allow')
+  }
 })

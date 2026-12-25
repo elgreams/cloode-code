@@ -441,6 +441,10 @@ export function parseForSecurityFromAst(
     return { kind: 'simple', commands: [] }
   }
 
+  if (/(?:&&|\|\|?|\|&)$/.test(trimmed)) {
+    return { kind: 'too-complex', reason: 'Ends with a dangling operator' }
+  }
+
   if (root === PARSE_ABORTED) {
     // SECURITY: module loaded but parse aborted (timeout / node budget /
     // panic). Adversarially triggerable — `(( a[0][0]... ))` with ~2800
@@ -677,16 +681,22 @@ function collectCommands(
 
   if (node.type === 'variable_assignment') {
     // Bare `VAR=value` at statement level (not a command env prefix).
-    // Sets a shell variable — no code execution, no filesystem I/O.
     // The value is validated via walkVariableAssignment → walkArgument,
     // so `VAR=$(evil)` still recursively extracts/rejects based on the
-    // inner command. Does NOT push to commands — a bare assignment needs
-    // no permission rule (it's inert). Common pattern: `VAR=x && cmd`
-    // where cmd references $VAR. ~35% of too-complex in top-5k ant cmds.
+    // inner command.
+    // SECURITY: not inert. `PATH=./evil && ls` runs ./evil/ls, and shells
+    // evaluate some values (OPTIND, REPORTTIME). Report it as a command of its
+    // own so it needs approval like any other unknown command.
     const ev = walkVariableAssignment(node, commands, varScope)
     if ('kind' in ev) return ev
     // Populate scope so later `$VAR` references resolve.
     applyVarToScope(varScope, ev)
+    commands.push({
+      argv: [`${ev.name}=${ev.value}`],
+      envVars: [],
+      redirects: [],
+      text: node.text,
+    })
     return null
   }
 
@@ -736,6 +746,19 @@ function collectCommands(
       }
     }
     if (loopVar === null || doGroup === null) return tooComplex(node)
+    // SECURITY: `for PATH in ./evil; do ls; done` sets PATH like an assignment
+    // would. Shell and environment variables are uppercase, plus the lowercase
+    // arrays zsh ties to them.
+    if (
+      !/^[a-z][a-z0-9_]*$/.test(loopVar) ||
+      /^(?:.*path|fignore|psvar|prompt|commands|functions|aliases|options)$/.test(loopVar)
+    ) {
+      return {
+        kind: 'too-complex',
+        reason: `Loop sets the special variable ${loopVar}`,
+        nodeType: 'for_statement',
+      }
+    }
     // SECURITY: `for PS4 in '$(id)'; do set -x; :; done` sets PS4 directly
     // via varScope.set below — walkVariableAssignment's PS4/IFS checks never
     // fire. Trace-time RCE (PS4) or word-split bypass (IFS). No legit use.

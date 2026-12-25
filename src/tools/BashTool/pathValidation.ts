@@ -1103,6 +1103,15 @@ export function checkPathConstraints(
   astRedirects?: Redirect[],
   astCommands?: SimpleCommand[],
 ): PermissionResult {
+  // Longer commands aren't parsed (MAX_COMMAND_LENGTH in utils/bash/parser.ts)
+  if (input.command.length > 10_000) {
+    return {
+      behavior: 'ask',
+      message: 'This command is too long to check automatically',
+      decisionReason: { type: 'other', reason: 'Command is too long to check' },
+    }
+  }
+
   // SECURITY: Process substitution >(cmd) can execute commands that write to files
   // without those files appearing as redirect targets. For example:
   //   echo secret > >(tee .git/config)
@@ -1152,6 +1161,26 @@ export function checkPathConstraints(
   )
   if (redirectionResult.behavior !== 'passthrough') {
     return redirectionResult
+  }
+
+  // `cat < FILE` reads FILE just like `cat FILE`
+  for (const { op, target } of astRedirects ?? []) {
+    if (op !== '<' || target === '/dev/null') continue
+    const { allowed, resolvedPath, decisionReason } = validatePath(
+      target,
+      cwd,
+      toolPermissionContext,
+      'read',
+    )
+    if (allowed && !compoundCommandHasCd) continue
+    return {
+      behavior: decisionReason?.type === 'rule' && !allowed ? 'deny' : 'ask',
+      message: `Reading from '${resolvedPath}' requires approval.`,
+      decisionReason: decisionReason ?? {
+        type: 'other',
+        reason: 'Input redirection from outside the allowed directories',
+      },
+    }
   }
 
   // SECURITY: When AST-derived commands are available, iterate them with

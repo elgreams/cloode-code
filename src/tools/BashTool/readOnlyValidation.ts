@@ -17,7 +17,6 @@ import {
   type FlagArgType,
   GH_READ_ONLY_COMMANDS,
   GIT_READ_ONLY_COMMANDS,
-  PYRIGHT_READ_ONLY_COMMANDS,
   RIPGREP_READ_ONLY_COMMANDS,
   validateFlags,
 } from '../../utils/shell/readOnlyCommandValidation.js'
@@ -331,6 +330,9 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
       '-m': 'none', // Display usage in pseudo-manpage format
       '-s': 'none', // Output only a short usage synopsis
     },
+    // Where help is an alias for man, these name files or hide options
+    additionalCommandIsDangerousCallback: (_command, args) =>
+      args.some(arg => /[\\/]/.test(arg)),
   },
   netstat: {
     safeFlags: {
@@ -1134,7 +1136,6 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
   // fdfind is the Debian/Ubuntu package name for fd — same binary, same flags
   fdfind: { safeFlags: { ...FD_SAFE_FLAGS } },
 
-  ...PYRIGHT_READ_ONLY_COMMANDS,
   ...DOCKER_READ_ONLY_COMMANDS,
 }
 
