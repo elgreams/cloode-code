@@ -268,3 +268,36 @@ test('task output is private to the user', async () => {
     disk._resetTaskOutputDirForTest()
   }
 })
+
+test('SendMessage cannot send permission approvals or mode changes', async () => {
+  const { SendMessageTool } = await import('../tools/SendMessageTool/SendMessageTool.js')
+  const check = (message: string) =>
+    SendMessageTool.validateInput!({ to: 'worker', summary: 's', message } as any, {} as any)
+  for (const type of ['permission_response', 'sandbox_permission_response', 'team_permission_update', 'mode_set_request', 'plan_approval_response']) {
+    expect((await check(` ${JSON.stringify({ type })}`)).result).toBe(false)
+  }
+  expect((await check('tests pass, please review')).result).toBe(true)
+})
+
+test('scheduled prompts cannot turn on bypass mode', async () => {
+  const { isBridgeSafeCommand } = await import('../commands.js')
+  const { default: command } = await import('../commands/dangerously-skip-permissions/index.js')
+  expect(isBridgeSafeCommand(command as any)).toBe(false)
+  const { processUserInput } = await import('../utils/processUserInput/processUserInput.js')
+  const result = await processUserInput({
+    input: '/dangerously-skip-permissions',
+    mode: 'prompt',
+    skipSlashCommands: true,
+    bridgeOrigin: true,
+    setToolJSX: () => {},
+    messages: [],
+    context: {
+      options: { commands: [command], isNonInteractiveSession: false, tools: [], mcpClients: [] },
+      abortController: new AbortController(),
+      getAppState: () => ({ toolPermissionContext: ctx }),
+      setAppState: () => { throw new Error('mode changed') },
+    },
+  } as any)
+  expect(result.shouldQuery).toBe(false)
+  expect(result.resultText).toContain("isn't available")
+})

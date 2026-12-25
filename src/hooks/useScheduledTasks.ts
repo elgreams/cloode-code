@@ -74,6 +74,11 @@ export function useScheduledTasks({
         mode: 'prompt',
         priority: 'later',
         isMeta: true,
+        // SECURITY: scheduled prompts can come from the model or a repo file, so
+        // limit slash commands to the remote-safe set. Otherwise a task could
+        // run /dangerously-skip-permissions.
+        skipSlashCommands: true,
+        bridgeOrigin: true,
         // Threaded through to cc_workload= in the billing-header
         // attribution block so the API can serve cron-initiated requests
         // at lower QoS when capacity is tight. No human is actively

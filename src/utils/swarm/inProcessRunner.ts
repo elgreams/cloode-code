@@ -397,7 +397,8 @@ function createInProcessCanUseTool(
           )
           for (let i = 0; i < allMessages.length; i++) {
             const msg = allMessages[i]
-            if (msg && !msg.read) {
+            // Only the lead can approve
+            if (msg && !msg.read && msg.from === TEAM_LEAD_NAME) {
               const parsed = isPermissionResponse(msg.text)
               if (parsed && parsed.request_id === request.id) {
                 await markMessageAsReadByIndex(

@@ -370,6 +370,8 @@ export function useInboxPoller({
       )
 
       for (const m of permissionResponses) {
+        // Only the lead can approve; otherwise teammates could forge approvals
+        if (m.from !== 'team-lead') continue
         const parsed = isPermissionResponse(m.text)
         if (!parsed) continue
 
@@ -469,6 +471,7 @@ export function useInboxPoller({
       )
 
       for (const m of sandboxPermissionResponses) {
+        if (m.from !== 'team-lead') continue
         const parsed = isSandboxPermissionResponse(m.text)
         if (!parsed) continue
 
@@ -501,6 +504,7 @@ export function useInboxPoller({
       )
 
       for (const m of teamPermissionUpdates) {
+        if (m.from !== 'team-lead') continue
         const parsed = isTeamPermissionUpdate(m.text)
         if (!parsed) {
           logForDebugging(

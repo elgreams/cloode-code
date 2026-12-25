@@ -436,7 +436,7 @@ async function processUserInputBase(
       if (isBridgeSafeCommand(cmd)) {
         effectiveSkipSlash = false
       } else {
-        const msg = `/${getCommandName(cmd)} isn't available over Remote Control.`
+        const msg = `/${getCommandName(cmd)} isn't available from Remote Control or scheduled tasks.`
         return {
           messages: [
             createUserMessage({ content: inputString, uuid }),

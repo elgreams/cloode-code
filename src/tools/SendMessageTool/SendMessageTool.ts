@@ -36,6 +36,7 @@ import {
   createShutdownApprovedMessage,
   createShutdownRejectedMessage,
   createShutdownRequestMessage,
+  isStructuredProtocolMessage,
   writeToMailbox,
 } from '../../utils/teammateMailbox.js'
 import { resumeAgentBackground } from '../AgentTool/resumeAgent.js'
@@ -606,6 +607,18 @@ export const SendMessageTool: Tool<InputSchema, SendMessageToolOutput> =
         return {
           result: false,
           message: 'to must not be empty',
+          errorCode: 9,
+        }
+      }
+      // SECURITY: the inbox acts on these (permission approvals, mode changes),
+      // so the model must not be able to send one as plain text.
+      if (
+        typeof input.message === 'string' &&
+        isStructuredProtocolMessage(input.message)
+      ) {
+        return {
+          result: false,
+          message: 'message must not be a team protocol message',
           errorCode: 9,
         }
       }
