@@ -22,7 +22,7 @@ import {
   type ShellCommand,
   wrapSpawn,
 } from './ShellCommand.js'
-import { getTaskOutputDir } from './task/diskOutput.js'
+import { ensureOutputDir } from './task/diskOutput.js'
 import { TaskOutput } from './task/TaskOutput.js'
 import { which } from './which.js'
 
@@ -284,7 +284,7 @@ export async function exec(
   const usePipeMode = !!onStdout
   const taskId = generateTaskId('local_bash')
   const taskOutput = new TaskOutput(taskId, onProgress ?? null, !usePipeMode)
-  await mkdir(getTaskOutputDir(), { recursive: true })
+  await ensureOutputDir()
 
   // In file mode, both stdout and stderr go to the same file fd.
   // On POSIX, O_APPEND makes each write atomic (seek-to-end + write), so
@@ -309,6 +309,7 @@ export async function exec(
             fsConstants.O_CREAT |
             fsConstants.O_APPEND |
             O_NOFOLLOW,
+      0o600,
     )
   }
 

@@ -113,7 +113,9 @@ export const PREVIEW_SIZE_BYTES = 2000
  */
 export function getToolResultPath(id: string, isJson: boolean): string {
   const ext = isJson ? 'json' : 'txt'
-  return join(getToolResultsDir(), `${id}.${ext}`)
+  // IDs come from the model provider; keep them from escaping the directory.
+  const safeId = id.replace(/[^A-Za-z0-9_-]/g, '_')
+  return join(getToolResultsDir(), `${safeId}.${ext}`)
 }
 
 /**

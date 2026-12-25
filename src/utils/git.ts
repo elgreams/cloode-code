@@ -874,15 +874,27 @@ function isLocalHost(host: string): boolean {
  */
 /* eslint-disable custom-rules/no-sync-fs -- sync permission-eval check */
 export function isCurrentDirectoryBareGitRepo(): boolean {
+  // Git searches upward, so a bare repo committed at vendor/x is also picked up
+  // from vendor/x/docs. Check each directory until a real .git is found.
+  let dir = getCwd()
+  while (true) {
+    const kind = classifyGitDirectory(dir)
+    if (kind !== 'none') return kind === 'bare'
+    const parent = dirname(dir)
+    if (parent === dir) return false
+    dir = parent
+  }
+}
+
+function classifyGitDirectory(cwd: string): 'repo' | 'bare' | 'none' {
   const fs = getFsImplementation()
-  const cwd = getCwd()
 
   const gitPath = join(cwd, '.git')
   try {
     const stats = fs.statSync(gitPath)
     if (stats.isFile()) {
       // worktree/submodule — Git follows the gitdir reference
-      return false
+      return 'repo'
     }
     if (stats.isDirectory()) {
       const gitHeadPath = join(gitPath, 'HEAD')
@@ -892,7 +904,7 @@ export function isCurrentDirectoryBareGitRepo(): boolean {
         // rejects it (not a valid HEAD) and falls back to cwd discovery.
         if (fs.statSync(gitHeadPath).isFile()) {
           // normal repo — .git/HEAD valid, Git won't fall back to cwd
-          return false
+          return 'repo'
         }
         // .git/HEAD exists but is not a regular file — fall through
       } catch {
@@ -907,20 +919,20 @@ export function isCurrentDirectoryBareGitRepo(): boolean {
   // Be cautious — flag if ANY of these exist without a valid .git reference.
   // Per-indicator try/catch so an error on one doesn't mask another.
   try {
-    if (fs.statSync(join(cwd, 'HEAD')).isFile()) return true
+    if (fs.statSync(join(cwd, 'HEAD')).isFile()) return 'bare'
   } catch {
     // no HEAD
   }
   try {
-    if (fs.statSync(join(cwd, 'objects')).isDirectory()) return true
+    if (fs.statSync(join(cwd, 'objects')).isDirectory()) return 'bare'
   } catch {
     // no objects/
   }
   try {
-    if (fs.statSync(join(cwd, 'refs')).isDirectory()) return true
+    if (fs.statSync(join(cwd, 'refs')).isDirectory()) return 'bare'
   } catch {
     // no refs/
   }
-  return false
+  return 'none'
 }
 /* eslint-enable custom-rules/no-sync-fs */

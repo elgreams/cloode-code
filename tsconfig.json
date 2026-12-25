@@ -9,7 +9,12 @@
     "types": ["bun"],
     "baseUrl": ".",
     "paths": {
-      "src/*": ["src/*"]
+      "src/*": ["src/*"],
+      "@ant/*": ["scripts/unavailable-module.cjs"],
+      "audio-capture-napi": ["scripts/unavailable-module.cjs"],
+      "image-processor-napi": ["scripts/unavailable-module.cjs"],
+      "modifiers-napi": ["scripts/unavailable-module.cjs"],
+      "url-handler-napi": ["scripts/unavailable-module.cjs"]
     },
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,

@@ -1,4 +1,6 @@
 import { getGlobalConfig } from '../../../utils/config.js'
+import { isModelAlias } from '../../../utils/model/aliases.js'
+import { isCodexModel } from '../codex-fetch-adapter.js'
 import { PROVIDER_PRESETS } from './presets.js'
 import type { OpenAICompatModel, OpenAICompatProvider } from './types.js'
 
@@ -27,6 +29,21 @@ export function activeUnsupportedOpenAICompatIds(
     }
   }
   return ids
+}
+
+/**
+ * SECURITY: compat models are routed before Anthropic and Codex, so a model
+ * list fetched from a provider must not be able to claim their IDs: selecting
+ * Claude would silently send prompts and code to that provider. Models the user
+ * wrote into their own config are not restricted.
+ */
+function isReservedModelId(id: string, hasCodexLogin: boolean): boolean {
+  if (id.includes('/')) return false
+  return (
+    isModelAlias(id.toLowerCase()) ||
+    /(^|\.)claude-/i.test(id) ||
+    (hasCodexLogin && isCodexModel(id))
+  )
 }
 
 /**
@@ -66,7 +83,7 @@ export function listProviders(): OpenAICompatProvider[] {
       }
     }
     for (const m of cache[p.name]?.models ?? []) {
-      if (!byId.has(m.id)) {
+      if (!byId.has(m.id) && !isReservedModelId(m.id, !!config.codexOAuth)) {
         byId.set(m.id, m)
       }
     }

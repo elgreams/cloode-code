@@ -829,7 +829,10 @@ async function checkPermissionsAndCallTool(
         }
         break
       case 'hookPermissionResult':
-        hookPermissionResult = result.hookPermissionResult
+        // A block from one hook is final, whatever slower hooks return.
+        if (hookPermissionResult?.behavior !== 'deny') {
+          hookPermissionResult = result.hookPermissionResult
+        }
         break
       case 'hookUpdatedInput':
         // Hook provided updatedInput without making a permission decision (passthrough)

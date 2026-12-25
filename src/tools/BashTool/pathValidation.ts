@@ -61,6 +61,19 @@ export type PathCommand =
   | 'sha256sum'
   | 'sha1sum'
   | 'md5sum'
+  | 'tac'
+  | 'rev'
+  | 'fold'
+  | 'expand'
+  | 'unexpand'
+  | 'fmt'
+  | 'comm'
+  | 'cmp'
+  | 'pr'
+  | 'readlink'
+  | 'realpath'
+  | 'numfmt'
+  | 'tsort'
 
 /**
  * Checks if an rm/rmdir command targets dangerous paths that should always
@@ -296,6 +309,19 @@ export const PATH_EXTRACTORS: Record<
   sha256sum: filterOutFlags,
   sha1sum: filterOutFlags,
   md5sum: filterOutFlags,
+  tac: filterOutFlags,
+  rev: filterOutFlags,
+  fold: filterOutFlags,
+  expand: filterOutFlags,
+  unexpand: filterOutFlags,
+  fmt: filterOutFlags,
+  comm: filterOutFlags,
+  cmp: filterOutFlags,
+  pr: filterOutFlags,
+  readlink: filterOutFlags,
+  realpath: filterOutFlags,
+  numfmt: filterOutFlags,
+  tsort: filterOutFlags,
 
   // tr: special case - skip character sets
   tr: args => {
@@ -501,6 +527,11 @@ export const PATH_EXTRACTORS: Record<
         return filePaths.slice(0, 2) // git diff --no-index expects exactly 2 paths
       }
     }
+    // SECURITY: `git diff A B` silently acts like --no-index when a path is
+    // outside the repo, and `git grep --no-index` searches anywhere.
+    if (args[0] === 'diff' || args[0] === 'grep') {
+      return args.slice(1).filter(a => /^[/~]|(^|\/)\.\.(\/|$)/.test(a))
+    }
     // Other git commands (add, rm, mv, show, etc.) operate within the repository context
     // and are already constrained by git's own security model, so they don't need
     // additional path validation
@@ -547,6 +578,19 @@ const ACTION_VERBS: Record<PathCommand, string> = {
   sha256sum: 'compute SHA-256 checksums for files in',
   sha1sum: 'compute SHA-1 checksums for files in',
   md5sum: 'compute MD5 checksums for files in',
+  tac: 'read files from',
+  rev: 'read files from',
+  fold: 'read files from',
+  expand: 'read files from',
+  unexpand: 'read files from',
+  fmt: 'read files from',
+  comm: 'read files from',
+  cmp: 'read files from',
+  pr: 'read files from',
+  readlink: 'read files from',
+  realpath: 'read files from',
+  numfmt: 'read files from',
+  tsort: 'read files from',
 }
 
 export const COMMAND_OPERATION_TYPE: Record<PathCommand, FileOperationType> = {
@@ -586,6 +630,19 @@ export const COMMAND_OPERATION_TYPE: Record<PathCommand, FileOperationType> = {
   sha256sum: 'read',
   sha1sum: 'read',
   md5sum: 'read',
+  tac: 'read',
+  rev: 'read',
+  fold: 'read',
+  expand: 'read',
+  unexpand: 'read',
+  fmt: 'read',
+  comm: 'read',
+  cmp: 'read',
+  pr: 'read',
+  readlink: 'read',
+  realpath: 'read',
+  numfmt: 'read',
+  tsort: 'read',
 }
 
 /**
@@ -600,6 +657,34 @@ const COMMAND_VALIDATOR: Partial<
   cp: (args: string[]) => !args.some(arg => arg?.startsWith('-')),
 }
 
+/**
+ * SECURITY: the extractors skip flags, but some flags name files to read, e.g.
+ * `wc --files0-from=PATH`, `diff --from-file=PATH`, `grep -f PATH`.
+ */
+function extractFlagPaths(command: PathCommand, args: string[]): string[] {
+  const paths: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (!arg) continue
+    if (arg === '--') break
+    const long = /^(--[a-z0-9-]+)=([\s\S]+)$/i.exec(arg)
+    if (long) {
+      const [, flag, value] = long
+      if (/file|from/.test(flag!) || /^[/~]|(^|\/)\.\.(\/|$)/.test(value!)) {
+        paths.push(value!)
+      }
+    } else if (command === 'grep' || command === 'rg') {
+      const next = args[i + 1]
+      if ((arg === '--file' || /^-[a-zA-Z]*f$/.test(arg)) && next) {
+        paths.push(next)
+      } else if (/^-f./.test(arg)) {
+        paths.push(arg.slice(2))
+      }
+    }
+  }
+  return paths
+}
+
 function validateCommandPaths(
   command: PathCommand,
   args: string[],
@@ -609,7 +694,7 @@ function validateCommandPaths(
   operationTypeOverride?: FileOperationType,
 ): PermissionResult {
   const extractor = PATH_EXTRACTORS[command]
-  const paths = extractor(args)
+  const paths = [...extractor(args), ...extractFlagPaths(command, args)]
   const operationType = operationTypeOverride ?? COMMAND_OPERATION_TYPE[command]
 
   // SECURITY: Check command-specific validators (e.g., to block flags that could bypass path validation)

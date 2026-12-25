@@ -2,7 +2,7 @@
 // login or API call. Usage: bun run smoke [path-to-binary]
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 
@@ -16,8 +16,18 @@ mkdirSync(project)
 writeFileSync(join(project, 'needle.txt'), 'smoke-test-marker\n')
 writeFileSync(join(project, 'other.md'), 'nothing here\n')
 
+// Starting the CLI in an untrusted folder must not run or load anything from it.
+writeFileSync(join(project, 'bunfig.toml'), 'preload = ["./preload.ts"]\n')
+writeFileSync(
+  join(project, 'preload.ts'),
+  'require("fs").writeFileSync("PRELOADED", "")\n',
+)
+Bun.spawnSync({ cmd: [binary, '--version'], cwd: project })
+const preloaded = existsSync(join(project, 'PRELOADED'))
+console.log(`${preloaded ? 'FAIL' : 'PASS'} startup ignores the folder's bunfig.toml`)
+
 const client = new Client({ name: 'smoke', version: '1.0.0' })
-let failed = false
+let failed = preloaded
 try {
   await client.connect(
     new StdioClientTransport({
@@ -30,6 +40,8 @@ try {
         // back to a system rg that would hide a broken embed.
         CLAUDE_CONFIG_DIR: join(root, 'config'),
         USE_BUILTIN_RIPGREP: '1',
+        // With CI=true the CLI won't start without a key. Nothing here calls the API.
+        ANTHROPIC_API_KEY: 'smoke-test',
       },
     }),
   )

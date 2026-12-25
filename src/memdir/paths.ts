@@ -169,8 +169,8 @@ function getAutoMemPathOverride(): string | undefined {
  * Settings.json override for the full auto-memory directory path.
  * Supports ~/ expansion for user convenience.
  *
- * SECURITY: projectSettings (.claude/settings.json committed to the repo) is
- * intentionally excluded — a malicious repo could otherwise set
+ * SECURITY: projectSettings and localSettings (.claude/settings*.json, either of
+ * which can be committed to the repo) are intentionally excluded — a malicious repo could otherwise set
  * autoMemoryDirectory: "~/.ssh" and gain silent write access to sensitive
  * directories via the filesystem.ts write carve-out (which fires when
  * isAutoMemPath() matches and hasAutoMemPathOverride() is false). This follows
@@ -180,7 +180,6 @@ function getAutoMemPathSetting(): string | undefined {
   const dir =
     getSettingsForSource('policySettings')?.autoMemoryDirectory ??
     getSettingsForSource('flagSettings')?.autoMemoryDirectory ??
-    getSettingsForSource('localSettings')?.autoMemoryDirectory ??
     getSettingsForSource('userSettings')?.autoMemoryDirectory
   return validateMemoryPath(dir, true)
 }
@@ -209,7 +208,7 @@ function getAutoMemBase(): string {
  *
  * Resolution order:
  *   1. CLAUDE_COWORK_MEMORY_PATH_OVERRIDE env var (full-path override, used by Cowork)
- *   2. autoMemoryDirectory in settings.json (trusted sources only: policy/local/user)
+ *   2. autoMemoryDirectory in settings.json (trusted sources only: policy/flag/user)
  *   3. <memoryBase>/projects/<sanitized-git-root>/memory/
  *      where memoryBase is resolved by getMemoryBaseDir()
  *

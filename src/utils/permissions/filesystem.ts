@@ -4,7 +4,12 @@ import ignore from 'ignore'
 import memoize from 'lodash-es/memoize.js'
 import { homedir, tmpdir } from 'os'
 import { join, normalize, posix, sep } from 'path'
-import { hasAutoMemPathOverride, isAutoMemPath } from 'src/memdir/paths.js'
+import {
+  getAutoMemPath,
+  getMemoryBaseDir,
+  hasAutoMemPathOverride,
+  isAutoMemPath,
+} from 'src/memdir/paths.js'
 import { isAgentMemoryPath } from 'src/tools/AgentTool/agentMemory.js'
 import {
   CLAUDE_FOLDER_PERMISSION_PATTERN,
@@ -952,7 +957,39 @@ function getPatternsByRoot(
   return patternsByRoot
 }
 
+/**
+ * SECURITY: an allow rule only applies if every path the input resolves to
+ * matches one. Otherwise `Edit(/src/**)` would approve a repo symlink such as
+ * src/a.txt -> ~/.ssh/authorized_keys. Deny and ask rules match on the given
+ * path; callers check them against each resolved path.
+ */
 export function matchingRuleForInput(
+  path: string,
+  toolPermissionContext: ToolPermissionContext,
+  toolType: 'edit' | 'read',
+  behavior: 'allow' | 'deny' | 'ask',
+): PermissionRule | null {
+  const rule = matchingRuleForPath(
+    path,
+    toolPermissionContext,
+    toolType,
+    behavior,
+  )
+  if (behavior !== 'allow' || !rule) return rule
+  const allMatch = getPathsForPermissionCheck(expandPath(path)).every(p =>
+    [p, stripMacPrivatePrefix(p)].some(form =>
+      matchingRuleForPath(form, toolPermissionContext, toolType, behavior),
+    ),
+  )
+  return allMatch ? rule : null
+}
+
+// macOS: /tmp and /var are symlinks into /private
+function stripMacPrivatePrefix(path: string): string {
+  return path.replace(/^\/private\/(var|tmp)(?=\/|$)/, '/$1')
+}
+
+function matchingRuleForPath(
   path: string,
   toolPermissionContext: ToolPermissionContext,
   toolType: 'edit' | 'read',
@@ -980,7 +1017,9 @@ export function matchingRuleForInput(
       // Remove /** suffix - ignore library treats 'path' as matching both
       // the path itself and everything inside it
       if (adjustedPattern.endsWith('/**')) {
-        adjustedPattern = adjustedPattern.slice(0, -3)
+        // '/**' alone covers the whole root; stripping it would leave an empty
+        // pattern that never matches.
+        adjustedPattern = adjustedPattern.slice(0, -3) || pattern
       }
 
       return adjustedPattern
@@ -1123,7 +1162,7 @@ export function checkReadPermissionForTool(
 
   // 5. Edit access implies read access (but only if no read-specific deny/ask rules exist)
   // We check this after read-specific rules so that explicit read restrictions take precedence
-  const editResult = checkWritePermissionForTool(
+  const editResult = computeWritePermission(
     tool,
     input,
     toolPermissionContext,
@@ -1228,6 +1267,28 @@ export function checkWritePermissionForTool<Input extends AnyObject>(
   toolPermissionContext: ToolPermissionContext,
   precomputedPathsToCheck?: readonly string[],
 ): PermissionDecision {
+  let pathsToCheck = precomputedPathsToCheck
+  if (typeof tool.getPath === 'function') {
+    const path = tool.getPath(input)
+    pathsToCheck ??= getPathsForPermissionCheck(path)
+    // Recorded here, not in computeWritePermission: read checks share that
+    // code and must not replace the targets a pending write was approved for.
+    approvedWriteTargets.set(expandPath(path), new Set(pathsToCheck))
+  }
+  return computeWritePermission(
+    tool,
+    input,
+    toolPermissionContext,
+    pathsToCheck,
+  )
+}
+
+function computeWritePermission<Input extends AnyObject>(
+  tool: Tool<Input>,
+  input: z.infer<Input>,
+  toolPermissionContext: ToolPermissionContext,
+  precomputedPathsToCheck?: readonly string[],
+): PermissionDecision {
   if (typeof tool.getPath !== 'function') {
     return {
       behavior: 'ask',
@@ -1239,7 +1300,6 @@ export function checkWritePermissionForTool<Input extends AnyObject>(
   // 1. Check for deny rules - check both the original path and resolved symlink path
   const pathsToCheck =
     precomputedPathsToCheck ?? getPathsForPermissionCheck(path)
-  approvedWriteTargets.set(expandPath(path), new Set(pathsToCheck))
   for (const pathToCheck of pathsToCheck) {
     const denyRule = matchingRuleForInput(
       pathToCheck,
@@ -1494,10 +1554,55 @@ export function generateSuggestions(
 }
 
 /**
+ * SECURITY: internal-path exceptions skip the permission prompt, and some of
+ * them live inside the repo (.claude/agent-memory, .claude/launch.json), where
+ * a committed symlink could point anywhere. Require every resolved form of the
+ * path to qualify. Roots the user controls may themselves be symlinks (e.g.
+ * ~/.claude -> /data/claude), so resolved paths are also tried relative to them.
+ */
+function allResolvedPathsAreInternal(
+  absolutePath: string,
+  check: (path: string) => PermissionResult,
+): boolean {
+  const roots = [
+    getOriginalCwd(),
+    getCwd(),
+    getClaudeConfigHomeDir(),
+    getMemoryBaseDir(),
+    getClaudeTempDir(),
+    getAutoMemPath(),
+  ].map(root => normalize(root + sep).slice(0, -1))
+
+  return getPathsForPermissionCheck(absolutePath).every(resolved => {
+    const path = normalize(resolved)
+    if (check(path).behavior === 'allow') return true
+    return roots.some(root =>
+      getPathsForPermissionCheck(root).some(
+        realRoot =>
+          path.startsWith(realRoot + sep) &&
+          check(root + path.slice(realRoot.length)).behavior === 'allow',
+      ),
+    )
+  })
+}
+
+/**
  * Check if a path is an internal path that can be edited without permission.
  * Returns a PermissionResult - either 'allow' if matched, or 'passthrough' to continue checking.
  */
 export function checkEditableInternalPath(
+  absolutePath: string,
+  input: { [key: string]: unknown },
+): PermissionResult {
+  const check = (path: string) => matchEditableInternalPath(path, input)
+  const result = check(absolutePath)
+  return result.behavior === 'allow' &&
+    !allResolvedPathsAreInternal(absolutePath, check)
+    ? { behavior: 'passthrough', message: '' }
+    : result
+}
+
+function matchEditableInternalPath(
   absolutePath: string,
   input: { [key: string]: unknown },
 ): PermissionResult {
@@ -1630,6 +1735,18 @@ export function checkEditableInternalPath(
  * Returns a PermissionResult - either 'allow' if matched, or 'passthrough' to continue checking.
  */
 export function checkReadableInternalPath(
+  absolutePath: string,
+  input: { [key: string]: unknown },
+): PermissionResult {
+  const check = (path: string) => matchReadableInternalPath(path, input)
+  const result = check(absolutePath)
+  return result.behavior === 'allow' &&
+    !allResolvedPathsAreInternal(absolutePath, check)
+    ? { behavior: 'passthrough', message: '' }
+    : result
+}
+
+function matchReadableInternalPath(
   absolutePath: string,
   input: { [key: string]: unknown },
 ): PermissionResult {

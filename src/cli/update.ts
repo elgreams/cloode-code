@@ -31,6 +31,12 @@ export async function update() {
   logEvent('tengu_update_check', {})
   writeToStdout(`Current version: ${MACRO.VERSION}\n`)
 
+  // Not published to npm; see getAutoUpdaterDisabledReason().
+  if (!MACRO.PACKAGE_URL.startsWith('@anthropic-ai/')) {
+    writeToStdout('To update, rerun the install script from the repository.\n')
+    return
+  }
+
   const channel = getInitialSettings()?.autoUpdatesChannel ?? 'latest'
   writeToStdout(`Checking for updates to ${channel} version...\n`)
 

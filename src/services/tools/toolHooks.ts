@@ -419,6 +419,17 @@ export async function resolveHookPermissionDecision(
     hookPermissionResult.updatedInput
       ? hookPermissionResult.updatedInput
       : input
+  if (forceDecision) {
+    // forceDecision skips the rule check, so apply deny rules here.
+    const ruleCheck = await checkRuleBasedPermissions(
+      tool,
+      askInput,
+      toolUseContext,
+    )
+    if (ruleCheck?.behavior === 'deny') {
+      return { decision: ruleCheck, input: askInput }
+    }
+  }
   return {
     decision: await canUseTool(
       tool,

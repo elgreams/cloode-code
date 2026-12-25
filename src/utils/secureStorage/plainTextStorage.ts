@@ -57,6 +57,7 @@ export const plainTextStorage = {
       writeFileSync_DEPRECATED(storagePath, jsonStringify(data), {
         encoding: 'utf8',
         flush: false,
+        mode: 0o600,
       })
       chmodSync(storagePath, 0o600)
       return {

@@ -17,7 +17,12 @@ export const ST = ESC + '\\'
  * Uses ST terminator for Kitty (avoids beeps), BEL for others */
 export function osc(...parts: (string | number)[]): string {
   const terminator = env.terminal === 'kitty' ? ST : BEL
-  return `${OSC_PREFIX}${parts.join(SEP)}${terminator}`
+  // SECURITY: parts can hold untrusted text (URLs, MCP tool titles). A control
+  // character would end this sequence early and let the rest start a new one,
+  // e.g. an OSC 52 clipboard write. Newlines are used by iTerm2 notifications.
+  // eslint-disable-next-line no-control-regex
+  const body = parts.join(SEP).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '')
+  return `${OSC_PREFIX}${body}${terminator}`
 }
 
 /**

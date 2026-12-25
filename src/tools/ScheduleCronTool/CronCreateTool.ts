@@ -79,6 +79,17 @@ export const CronCreateTool = buildTool({
   getPath() {
     return getCronFilePath()
   },
+  async checkPermissions(input) {
+    // Durable jobs outlive the session, so injected content must not be able
+    // to plant one unnoticed.
+    if (input.durable && isDurableCronEnabled()) {
+      return {
+        behavior: 'ask',
+        message: `Claude wants to schedule a job that persists across sessions (${input.cron}): ${input.prompt}`,
+      }
+    }
+    return { behavior: 'allow', updatedInput: input }
+  },
   async validateInput(input): Promise<ValidationResult> {
     if (!parseCronExpression(input.cron)) {
       return {

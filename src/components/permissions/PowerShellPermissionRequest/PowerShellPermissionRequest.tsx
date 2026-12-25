@@ -1,3 +1,4 @@
+import { revealHiddenCharacters } from '../../../utils/revealHiddenCharacters.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useTheme } from '../../../ink.js';
 import { useKeybinding } from '../../../keybindings/useKeybinding.js';
@@ -196,7 +197,7 @@ export function PowerShellPermissionRequest(props: PermissionRequestProps): Reac
       <Box flexDirection="column" paddingX={2} paddingY={1}>
         <Text dimColor={explainerState.visible}>
           {PowerShellTool.renderToolUseMessage({
-          command,
+          command: revealHiddenCharacters(command),
           description
         }, {
           theme,

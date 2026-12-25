@@ -415,9 +415,10 @@ export function writeFileSyncAndFlush_DEPRECATED(
       encoding: options.encoding,
       flush: true,
     }
-    // Only set mode in writeFileSync for new files to ensure atomic permission setting
-    if (!targetExists && options.mode !== undefined) {
-      writeOptions.mode = options.mode
+    // Create the temp file with its final mode: chmod after the write would
+    // leave secrets briefly readable by other users.
+    if (targetMode !== undefined) {
+      writeOptions.mode = targetMode & 0o777
     }
 
     fsWriteFileSync(tempPath, content, writeOptions)

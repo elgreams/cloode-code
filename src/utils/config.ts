@@ -1899,7 +1899,12 @@ export function formatAutoUpdaterDisabledReason(
 }
 
 export function getAutoUpdaterDisabledReason(): AutoUpdaterDisabledReason | null {
-  if (process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD === 'true') {
+  // This fork isn't published to npm: updating would install whatever package
+  // someone registers under our PACKAGE_URL. Updates come from git instead.
+  if (
+    process.env.CLAUDE_CODE_EXPERIMENTAL_BUILD === 'true' ||
+    !MACRO.PACKAGE_URL.startsWith('@anthropic-ai/')
+  ) {
     return { type: 'development' }
   }
   if (isEnvTruthy(process.env.DISABLE_AUTOUPDATER)) {

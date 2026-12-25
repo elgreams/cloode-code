@@ -193,7 +193,7 @@ export const GrepTool = buildTool({
     return { isSearch: true, isRead: false }
   },
   getPath({ path }): string {
-    return path || getCwd()
+    return path ? expandPath(path) : getCwd()
   },
   async preparePermissionMatcher({ pattern }) {
     return rulePattern => matchWildcardPattern(rulePattern, pattern)

@@ -132,7 +132,11 @@ import {
   wrapFetchWithStepUpDetection,
 } from './auth.js'
 import { markClaudeAiMcpConnected } from './claudeai.js'
-import { getAllMcpConfigs, isMcpServerDisabled } from './config.js'
+import {
+  getAllMcpConfigs,
+  isMcpServerDisabled,
+  isTrustedCcrProxyUrl,
+} from './config.js'
 import { getMcpServerHeaders } from './headersHelper.js'
 import { SdkControlClientTransport } from './SdkControlTransport.js'
 import type {
@@ -614,7 +618,12 @@ export const connectToServer = memoize(
 
       // If we have the session ingress JWT, we will connect via the session ingress rather than
       // to remote MCP's directly.
-      const sessionIngressToken = getSessionIngressAuthToken()
+      // SECURITY: only for Anthropic's own proxy. With the v1 Remote Control
+      // bridge this is the user's claude.ai OAuth token.
+      const sessionIngressToken =
+        'url' in serverRef && isTrustedCcrProxyUrl(serverRef.url)
+          ? getSessionIngressAuthToken()
+          : null
 
       if (serverRef.type === 'sse') {
         // Create an auth provider for this server

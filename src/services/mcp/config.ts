@@ -173,6 +173,20 @@ const CCR_PROXY_PATH_MARKERS = [
   '/v2/ccr-sessions/',
 ]
 
+/** True only for Anthropic-hosted proxy URLs, which may receive the session token. */
+export function isTrustedCcrProxyUrl(url: string): boolean {
+  try {
+    const { protocol, hostname, pathname } = new URL(url)
+    return (
+      (protocol === 'https:' || protocol === 'wss:') &&
+      hostname.endsWith('.anthropic.com') &&
+      CCR_PROXY_PATH_MARKERS.some(m => pathname.startsWith(m))
+    )
+  } catch {
+    return false
+  }
+}
+
 /**
  * If the URL is a CCR proxy URL, extract the original vendor URL from the
  * mcp_url query parameter. Otherwise return the URL unchanged. This lets

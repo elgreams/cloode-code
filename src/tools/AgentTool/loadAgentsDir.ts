@@ -637,7 +637,12 @@ export function parseAgentFromMarkdown(
       | undefined
     const isValidPermissionMode =
       permissionModeRaw &&
-      (PERMISSION_MODES as readonly string[]).includes(permissionModeRaw)
+      (PERMISSION_MODES as readonly string[]).includes(permissionModeRaw) &&
+      // Agent files in a repo must not be able to turn off permission prompts.
+      !(
+        permissionModeRaw === 'bypassPermissions' &&
+        (source === 'projectSettings' || source === 'localSettings')
+      )
 
     if (permissionModeRaw && !isValidPermissionMode) {
       const errorMsg = `Agent file ${filePath} has invalid permissionMode '${permissionModeRaw}'. Valid options: ${PERMISSION_MODES.join(', ')}`

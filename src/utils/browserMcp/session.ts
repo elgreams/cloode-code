@@ -22,6 +22,20 @@ type NetworkEntry = {
 
 type Tab = { targetId: string; sessionId: string }
 
+// file:// would let the model read local files without the Read tool's
+// permission checks, and chrome:// exposes browser settings.
+function assertWebUrl(url: string): void {
+  let protocol: string | undefined
+  try {
+    protocol = new URL(url).protocol
+  } catch {
+    // reported below
+  }
+  if (url !== 'about:blank' && protocol !== 'http:' && protocol !== 'https:') {
+    throw new Error(`Only http(s) URLs can be opened, got: ${url}`)
+  }
+}
+
 /**
  * Owns the launched Chrome and its CDP connection, and turns high-level tool
  * calls into CDP commands. One instance per MCP server process; Chrome is
@@ -266,6 +280,7 @@ export class BrowserSession {
   // ---- tool operations -------------------------------------------------
 
   async navigate(url: string): Promise<void> {
+    assertWebUrl(url)
     const cdp = this.cdp
     if (!cdp) {
       throw new Error('browser not started')
@@ -553,6 +568,7 @@ export class BrowserSession {
   }
 
   async newTab(url?: string): Promise<void> {
+    if (url) assertWebUrl(url)
     const cdp = this.cdp
     if (!cdp) {
       throw new Error('browser not started')

@@ -56,7 +56,7 @@ function webFetchToolInputToPermissionRuleContent(input: {
       return `input:${input.toString()}`
     }
     const { url } = parsedInput.data
-    const hostname = new URL(url).hostname
+    const hostname = new URL(url).hostname.replace(/\.$/, '')
     return `domain:${hostname}`
   } catch {
     return `input:${input.toString()}`
@@ -105,21 +105,6 @@ export const WebFetchTool = buildTool({
     const appState = context.getAppState()
     const permissionContext = appState.toolPermissionContext
 
-    // Check if the hostname is in the preapproved list
-    try {
-      const { url } = input as { url: string }
-      const parsedUrl = new URL(url)
-      if (isPreapprovedHost(parsedUrl.hostname, parsedUrl.pathname)) {
-        return {
-          behavior: 'allow',
-          updatedInput: input,
-          decisionReason: { type: 'other', reason: 'Preapproved host' },
-        }
-      }
-    } catch {
-      // If URL parsing fails, continue with normal permission checks
-    }
-
     // Check for a rule specific to the tool input (matching hostname)
     const ruleContent = webFetchToolInputToPermissionRuleContent(input)
 
@@ -154,6 +139,21 @@ export const WebFetchTool = buildTool({
         },
         suggestions: buildSuggestions(ruleContent),
       }
+    }
+
+    // Check if the hostname is in the preapproved list (after deny and ask rules)
+    try {
+      const { url } = input as { url: string }
+      const parsedUrl = new URL(url)
+      if (isPreapprovedHost(parsedUrl.hostname, parsedUrl.pathname)) {
+        return {
+          behavior: 'allow',
+          updatedInput: input,
+          decisionReason: { type: 'other', reason: 'Preapproved host' },
+        }
+      }
+    } catch {
+      // If URL parsing fails, continue with normal permission checks
     }
 
     const allowRule = getRuleByContentsForTool(

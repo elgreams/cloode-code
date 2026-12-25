@@ -4,6 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useSettings } from '../hooks/useSettings.js';
 import { Ansi, Box, type DOMElement, measureElement, NoSelect, Text, useTheme } from '../ink.js';
 import { isFullscreenEnvEnabled } from '../utils/fullscreen.js';
+import { revealHiddenCharacters } from '../utils/revealHiddenCharacters.js';
 import sliceAnsi from '../utils/sliceAnsi.js';
 import { countCharInString } from '../utils/stringUtils.js';
 import { HighlightedCodeFallback } from './HighlightedCode/Fallback.js';
@@ -17,8 +18,8 @@ type Props = {
 const DEFAULT_WIDTH = 80;
 export const HighlightedCode = memo(function HighlightedCode(t0) {
   const $ = _c(21);
+  const code = revealHiddenCharacters(t0.code);
   const {
-    code,
     filePath,
     width,
     dim: t1

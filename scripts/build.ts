@@ -47,7 +47,6 @@ const fullExperimentalFeatures = [
   'TEAMMEM',
   'TOKEN_BUDGET',
   'TREE_SITTER_BASH',
-  'TREE_SITTER_BASH_SHADOW',
   'ULTRAPLAN',
   'ULTRATHINK',
   'UNATTENDED_RETRY',
@@ -140,14 +139,6 @@ if (outDir !== '.') {
   mkdirSync(outDir, { recursive: true })
 }
 
-const externals = [
-  '@ant/*',
-  'audio-capture-napi',
-  'image-processor-napi',
-  'modifiers-napi',
-  'url-handler-napi',
-]
-
 const defines = {
   'process.env.USER_TYPE': JSON.stringify('external'),
   'process.env.CLAUDE_CODE_FORCE_FULL_LOGO': JSON.stringify('true'),
@@ -189,6 +180,11 @@ const cmd = [
   '--outfile',
   outfile,
   '--minify',
+  // Bun executables otherwise load bunfig.toml (including `preload` scripts) and
+  // .env from the current directory before any of our code runs, so starting
+  // the CLI in an untrusted repo would execute that repo's code.
+  '--no-compile-autoload-bunfig',
+  '--no-compile-autoload-dotenv',
   // Makes the bundler use the production JSX transform (jsx, not jsxDEV) to
   // match the production React selected by the NODE_ENV define.
   '--production',
@@ -201,10 +197,6 @@ const cmd = [
   '--conditions',
   'bun',
 ]
-
-for (const external of externals) {
-  cmd.push('--external', external)
-}
 
 for (const feature of features) {
   cmd.push(`--feature=${feature}`)

@@ -1255,8 +1255,13 @@ export function getConnectedIdeClient(
     return undefined
   }
 
+  // Check the transport too: any configured MCP server can be named "ide", and
+  // the IDE client is allowed to accept and rewrite file edits.
   const ideClient = mcpClients.find(
-    client => client.type === 'connected' && client.name === 'ide',
+    client =>
+      client.type === 'connected' &&
+      client.name === 'ide' &&
+      (client.config.type === 'sse-ide' || client.config.type === 'ws-ide'),
   )
 
   // Type guard to ensure we return the correct type

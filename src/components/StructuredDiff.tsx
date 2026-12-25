@@ -5,6 +5,7 @@ import { memo } from 'react';
 import { useSettings } from '../hooks/useSettings.js';
 import { Box, NoSelect, RawAnsi, useTheme } from '../ink.js';
 import { isFullscreenEnvEnabled } from '../utils/fullscreen.js';
+import { revealHiddenCharacters } from '../utils/revealHiddenCharacters.js';
 import sliceAnsi from '../utils/sliceAnsi.js';
 import { expectColorDiff } from './StructuredDiff/colorDiff.js';
 import { StructuredDiffFallback } from './StructuredDiff/Fallback.js';
@@ -92,10 +93,20 @@ function renderColorDiff(patch: StructuredPatchHunk, firstLine: string | null, f
   perHunk.set(key, entry);
   return entry;
 }
+const REVEALED_PATCHES = new WeakMap<StructuredPatchHunk, StructuredPatchHunk>();
+function revealPatch(patch: StructuredPatchHunk): StructuredPatchHunk {
+  let revealed = REVEALED_PATCHES.get(patch);
+  if (!revealed) {
+    const lines = patch.lines.map(revealHiddenCharacters);
+    revealed = lines.some((line, i) => line !== patch.lines[i]) ? { ...patch, lines } : patch;
+    REVEALED_PATCHES.set(patch, revealed);
+  }
+  return revealed;
+}
 export const StructuredDiff = memo(function StructuredDiff(t0) {
   const $ = _c(26);
+  const patch = revealPatch(t0.patch);
   const {
-    patch,
     dim,
     filePath,
     firstLine,

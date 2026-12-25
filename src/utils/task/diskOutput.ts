@@ -1,6 +1,8 @@
 import { constants as fsConstants } from 'fs'
 import {
+  chmod,
   type FileHandle,
+  lstat,
   mkdir,
   open,
   stat,
@@ -12,7 +14,7 @@ import { getSessionId } from '../../bootstrap/state.js'
 import { getErrnoCode } from '../errors.js'
 import { readFileRange, tailFile } from '../fsOperations.js'
 import { logError } from '../log.js'
-import { getProjectTempDir } from '../permissions/filesystem.js'
+import { getClaudeTempDir, getProjectTempDir } from '../permissions/filesystem.js'
 
 // SECURITY: O_NOFOLLOW prevents following symlinks when opening task output files.
 // Without this, an attacker in the sandbox could create symlinks in the tasks directory
@@ -62,8 +64,17 @@ export function _resetTaskOutputDirForTest(): void {
 /**
  * Ensure the task output directory exists
  */
-async function ensureOutputDir(): Promise<void> {
-  await mkdir(getTaskOutputDir(), { recursive: true })
+export async function ensureOutputDir(): Promise<void> {
+  await mkdir(getTaskOutputDir(), { recursive: true, mode: 0o700 })
+  if (process.platform === 'win32') return
+  // SECURITY: the root is a predictable name in shared /tmp. Command output can
+  // contain secrets, so make sure it is ours and private.
+  const root = getClaudeTempDir().replace(/\/+$/, '')
+  const stats = await lstat(root)
+  if (!stats.isDirectory() || stats.uid !== process.getuid?.()) {
+    throw new Error(`Refusing to use ${root}: not a directory owned by you`)
+  }
+  if ((stats.mode & 0o077) !== 0) await chmod(root, 0o700)
 }
 
 /**
@@ -413,6 +424,7 @@ export function initTaskOutput(taskId: string): Promise<string> {
               fsConstants.O_CREAT |
               fsConstants.O_EXCL |
               O_NOFOLLOW,
+        0o600,
       )
       await fh.close()
       return outputPath

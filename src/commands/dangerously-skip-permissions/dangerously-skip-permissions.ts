@@ -77,7 +77,11 @@ export const call: LocalCommandCall = async (_args, context) => {
     )
     return {
       ...prev,
-      toolPermissionContext: { ...ctx, mode: 'default' },
+      toolPermissionContext: {
+        ...ctx,
+        mode: 'default',
+        isBypassPermissionsModeAvailable: false,
+      },
     }
   })
   return {

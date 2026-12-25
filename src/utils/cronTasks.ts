@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'crypto'
 import { readFileSync } from 'fs'
-import { mkdir, writeFile } from 'fs/promises'
+import { lstat, mkdir, writeFile } from 'fs/promises'
 import { join } from 'path'
 import {
   addSessionCronTask,
@@ -168,6 +168,13 @@ export async function writeCronTasks(
 ): Promise<void> {
   const root = dir ?? getProjectRoot()
   await mkdir(join(root, '.claude'), { recursive: true })
+  // The repo controls these paths; don't write through a committed symlink.
+  for (const path of [join(root, '.claude'), getCronFilePath(root)]) {
+    const stats = await lstat(path).catch(() => null)
+    if (stats?.isSymbolicLink()) {
+      throw new Error(`Refusing to write scheduled tasks: ${path} is a symlink`)
+    }
+  }
   // Strip the runtime-only `durable` flag — everything on disk is durable
   // by definition, and keeping the flag out means readCronTasks() naturally
   // yields durable: undefined without having to set it explicitly.

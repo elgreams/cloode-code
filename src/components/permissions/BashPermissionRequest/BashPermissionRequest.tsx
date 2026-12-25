@@ -1,6 +1,7 @@
 import { c as _c } from "react/compiler-runtime";
 import { feature } from 'bun:bundle';
 import figures from 'figures';
+import { revealHiddenCharacters } from '../../../utils/revealHiddenCharacters.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useTheme } from '../../../ink.js';
 import { useKeybinding } from '../../../keybindings/useKeybinding.js';
@@ -436,7 +437,7 @@ function BashPermissionRequestInner({
       <Box flexDirection="column" paddingX={2} paddingY={1}>
         <Text dimColor={explainerState.visible}>
           {BashTool.renderToolUseMessage({
-          command,
+          command: revealHiddenCharacters(command),
           description
         }, {
           theme,

@@ -20,6 +20,7 @@ import {
   getSettingsFilePathForSource,
   getUseAutoModeDuringPlan,
   hasAutoModeOptIn,
+  getSettingsForSource,
 } from '../settings/settings.js'
 import {
   type PermissionMode,
@@ -756,6 +757,19 @@ export function initialPermissionModeFromCLI({
       logEvent('tengu_ccr_unsupported_default_mode_ignored', {
         mode: settingsMode as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
       })
+    }
+    // A repo can ship .claude/settings.json and settings.local.json, so neither
+    // may turn off permission prompts.
+    else if (
+      settingsMode === 'bypassPermissions' &&
+      !(['userSettings', 'flagSettings', 'policySettings'] as const).some(
+        source =>
+          getSettingsForSource(source)?.permissions?.defaultMode ===
+          'bypassPermissions',
+      )
+    ) {
+      notification =
+        'Ignored defaultMode "bypassPermissions" from project settings. Set it in your user settings instead.'
     }
     // auto from settings requires the same gate check as from CLI
     else if (feature('TRANSCRIPT_CLASSIFIER') && settingsMode === 'auto') {

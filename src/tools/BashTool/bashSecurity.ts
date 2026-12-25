@@ -1,3 +1,4 @@
+import { feature } from 'bun:bundle'
 import { logEvent } from 'src/services/analytics/index.js'
 import { extractHeredocs } from '../../utils/bash/heredoc.js'
 import { ParsedCommand } from '../../utils/bash/ParsedCommand.js'
@@ -1699,7 +1700,13 @@ function validateBackslashEscapedOperators(
   // Tree-sitter path: if tree-sitter confirms no actual operator nodes exist
   // in the AST, then any \; is just an escaped character in a word argument
   // (e.g., `find . -exec cmd {} \;`). Skip the expensive regex check.
-  if (context.treeSitter && !context.treeSitter.hasActualOperatorNodes) {
+  // Not in shadow mode: there the legacy splitter decides, and it turns \; into
+  // a real separator, so the AST's answer doesn't describe what gets checked.
+  if (
+    !feature('TREE_SITTER_BASH_SHADOW') &&
+    context.treeSitter &&
+    !context.treeSitter.hasActualOperatorNodes
+  ) {
     return { behavior: 'passthrough', message: 'No operator nodes in AST' }
   }
 
