@@ -65,7 +65,7 @@ export const call: LocalCommandCall = async (_args, context) => {
     return {
       type: 'text',
       value:
-        'Bypass-permissions mode ON — tools run without asking. Run /dangerously-skip-permissions again to turn it off.',
+        'Bypass-permissions mode ON — tools run without asking, except for a few things that are hard to undo. Run /dangerously-skip-permissions again to turn it off.',
     }
   }
 

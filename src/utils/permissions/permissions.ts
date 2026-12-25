@@ -1,5 +1,6 @@
 import { feature } from 'bun:bundle'
 import { APIUserAbortError } from '@anthropic-ai/sdk'
+import { homedir } from 'os'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
 import {
   getMcpPrefix,
@@ -14,8 +15,10 @@ import { POWERSHELL_TOOL_NAME } from '../../tools/PowerShellTool/toolName.js'
 import { REPL_TOOL_NAME } from '../../tools/REPLTool/constants.js'
 import type { AssistantMessage } from '../../types/message.js'
 import { extractOutputRedirections } from '../bash/commands.js'
+import { getCwd } from '../cwd.js'
 import { logForDebugging } from '../debug.js'
 import { AbortError, toError } from '../errors.js'
+import { findGitRoot } from '../git.js'
 import { logError } from '../log.js'
 import { SandboxManager } from '../sandbox/sandbox-adapter.js'
 import {
@@ -23,6 +26,11 @@ import {
   SETTING_SOURCES,
 } from '../settings/constants.js'
 import { plural } from '../stringUtils.js'
+import {
+  guardrailReason,
+  secretFileReason,
+  startupFileReason,
+} from './guardrails.js'
 import { permissionModeTitle } from './PermissionMode.js'
 import type {
   PermissionAskDecision,
@@ -66,6 +74,7 @@ const autoModeStateModule = feature('TRANSCRIPT_CLASSIFIER')
 
 import {
   addToTurnClassifierDuration,
+  getOriginalCwd,
   getTotalCacheCreationInputTokens,
   getTotalCacheReadInputTokens,
   getTotalInputTokens,
@@ -1280,6 +1289,29 @@ async function hasPermissionsToUseToolInner(
     return toolPermissionResult
   }
 
+  // 1h. Guardrails: the few irreversible things that ask in every mode. A rule
+  // for the specific command, e.g. Bash(sudo:*), opts out.
+  if (toolPermissionResult.behavior !== 'allow') {
+    const reason = await getGuardrailReason(
+      tool,
+      input,
+      appState.toolPermissionContext,
+    )
+    if (reason) {
+      return {
+        behavior: 'ask',
+        // The model sees this if nobody can answer, e.g. with -p
+        message: `${reason} It needs the user's approval. Do not try to do it another way; tell the user instead.`,
+        decisionReason: {
+          type: 'safetyCheck',
+          reason,
+          classifierApprovable: false,
+          guardrail: true,
+        },
+      }
+    }
+  }
+
   // 2a. Check if mode allows the tool to run
   // IMPORTANT: Call getAppState() to get the latest value
   appState = context.getAppState()
@@ -1341,6 +1373,31 @@ async function hasPermissionsToUseToolInner(
   }
 
   return result
+}
+
+async function getGuardrailReason(
+  tool: Tool,
+  input: { [key: string]: unknown },
+  context: ToolPermissionContext,
+): Promise<string | null> {
+  const cwd = getCwd()
+  if (tool.name === BASH_TOOL_NAME && typeof input.command === 'string') {
+    const start = getOriginalCwd()
+    const gitRoot = findGitRoot(start)
+    // Someone working in ~, or with ~ as a git repo, still wants to be asked
+    // before other folders in it are deleted.
+    const projectDirs = [
+      start,
+      ...(gitRoot ? [gitRoot] : []),
+      ...context.additionalWorkingDirectories.keys(),
+    ].filter(dir => !`${homedir()}/`.startsWith(`${dir.replace(/\/$/, '')}/`))
+    return guardrailReason(input.command, cwd, projectDirs)
+  }
+  if (tool.isMcp || typeof tool.getPath !== 'function') return null
+  const path = tool.getPath(input)
+  return tool.isReadOnly(input)
+    ? secretFileReason(path, cwd)
+    : startupFileReason(path, cwd)
 }
 
 type EditPermissionRuleArgs = {

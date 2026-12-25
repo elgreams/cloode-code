@@ -46,6 +46,7 @@ import { getDefaultTimeoutMs, getMaxTimeoutMs, getSimplePrompt } from './prompt.
 import { checkReadOnlyConstraints } from './readOnlyValidation.js';
 import { parseSedEditCommand } from './sedEditParser.js';
 import { shouldUseSandbox } from './shouldUseSandbox.js';
+import { findDeniedCommand, findRunsOrDeletes } from './strictRules.js';
 import { BASH_TOOL_NAME } from './toolName.js';
 import { BackgroundHint, renderToolResultMessage, renderToolUseErrorMessage, renderToolUseMessage, renderToolUseProgressMessage, renderToolUseQueuedMessage } from './UI.js';
 import { buildImageToolResult, isImageOutput, resetCwdIfOutsideProject, resizeShellImageOutput, stdErrAppendShellResetMessage, stripEmptyLines } from './utils.js';
@@ -537,7 +538,21 @@ export const BashTool = buildTool({
     };
   },
   async checkPermissions(input, context): Promise<PermissionResult> {
-    return bashToolHasPermission(input, context);
+    const permissions = context.getAppState().toolPermissionContext;
+    const denied = await findDeniedCommand(input.command, permissions);
+    if (denied) return denied;
+    const result = await bashToolHasPermission(input, context);
+    if (result.behavior === 'allow' && (await findRunsOrDeletes(input.command, permissions))) {
+      return {
+        behavior: 'ask',
+        message: 'This find command also runs programs or deletes files.',
+        decisionReason: {
+          type: 'other',
+          reason: 'This find command also runs programs or deletes files.'
+        }
+      };
+    }
+    return result;
   },
   renderToolUseMessage,
   renderToolUseProgressMessage,
