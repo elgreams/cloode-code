@@ -19,7 +19,7 @@ import {
   bashToolCheckPermission,
 } from './bashPermissions.js'
 
-function fileDenyRule(
+export function fileDenyRule(
   cmd: GuardedCommand,
   context: ToolPermissionContext,
 ): PermissionRule | null {
@@ -35,13 +35,19 @@ function fileDenyRule(
     const rule = find(path, 'edit')
     if (rule) return rule
   }
+  for (const path of cmd.reads) {
+    const rule = find(path, 'read')
+    if (rule) return rule
+  }
   const args = /^(?:echo|printf)$/.test(programName(cmd.argv))
     ? []
     : cmd.argv.slice(1)
-  for (const arg of [...cmd.reads, ...args]) {
-    for (const path of new Set([arg, arg.replace(/^[^=]*=/, '')])) {
+  // Only PowerShell and cmd have paths like prot\a; in Bash that's a regex
+  const looksLikePath = cmd.original ? /[/\\.]/ : /[/.]/
+  for (const arg of args) {
+    for (const path of new Set([arg, arg.replace(/^-\w+:|^[^=]*=/, '')])) {
       // A bare word could be anything (`grep secrets src`), so skip those
-      const rule = /[/.]/.test(path) ? find(path, 'read') : null
+      const rule = looksLikePath.test(path) ? find(path, 'read') : null
       if (rule) return rule
     }
   }

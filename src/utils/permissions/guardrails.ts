@@ -29,6 +29,8 @@ export const ADMIN_REASON =
 
 export type GuardedCommand = {
   argv: string[]
+  /** PowerShell and cmd only: the command as written, before it became argv */
+  original?: string[]
   /** Directory the command runs in, as far as `cd` in the same line tells us */
   cwd: string
   reads: string[]
@@ -489,6 +491,10 @@ export function writtenPaths({ argv, writes }: GuardedCommand): string[] {
   if (name === 'tee' || name === 'touch' || name === 'mv' || DELETERS.has(name)) {
     return [...writes, ...operands(args)]
   }
+  if (name === 'find' && deletesFiles(argv)) {
+    const firstFlag = args.findIndex(a => /^[-(!]/.test(a))
+    return [...writes, ...args.slice(0, firstFlag)]
+  }
   if (WRITERS.has(name)) return [...writes, ...operands(args).slice(-1)]
   if (
     name === 'sed' &&
@@ -590,17 +596,32 @@ async function withNested(
   fromPowerShell: boolean,
   depth = 0,
 ): Promise<GuardedCommand[]> {
-  const all = [...commands]
-  for (const { argv, cwd } of commands) {
+  // Bash commands come unwrapped already
+  const all = commands.flatMap(cmd => [
+    cmd,
+    ...(fromPowerShell
+      ? unwrap(cmd.argv)
+          .slice(1)
+          .map(argv => ({ ...cmd, argv, original: undefined }))
+      : []),
+  ])
+  for (const { argv, cwd } of [...all]) {
     if (depth >= MAX_DEPTH) break
     const name = programName(argv)
     const isPowerShell = name === 'pwsh' || name === 'powershell'
     let inner: GuardedCommand[] | null = null
     if (isPowerShell) {
-      const i = argv.findIndex(a => /^[-/]c(?:o\w*)?$/i.test(a))
+      const i = argv.findIndex(a => /^[-/]c(?:o\w*|wa)?$/i.test(a))
+      const encoded = argv.findIndex(a => /^[-/]e(?:c|n\w*)?$/i.test(a))
       // Windows PowerShell also takes the command without a flag
-      const first = i === -1 ? 1 : i + 1
-      const script = argv.slice(first).join(' ')
+      let first = i + 1 || 1
+      while (i === -1 && /^-[^f]/i.test(argv[first] ?? '')) {
+        first += /^-(?:ex|ep$|w|o|inp|if$|v|se|cu|con)/i.test(argv[first]!) ? 2 : 1
+      }
+      const script =
+        encoded === -1
+          ? argv.slice(first).join(' ')
+          : Buffer.from(argv[encoded + 1] ?? '', 'base64').toString('utf16le')
       if (i !== -1 || !/^[-/]|\.ps1\b/i.test(script)) {
         inner = await readPowerShellCommands(script, cwd)
       }
@@ -612,10 +633,23 @@ async function withNested(
       if (i !== -1) inner = await readCommands(argv[i + 1] ?? '', cwd)
     }
     if (inner?.length) {
-      all.push(...(await withNested(inner, isPowerShell, depth + 1)))
+      all.push(...(await withNested(inner, isPowerShell || name === 'cmd', depth + 1)))
     }
   }
   return all
+}
+
+/** Every command a line runs, including those handed to another shell. */
+export async function readAllCommands(
+  command: string,
+  cwd: string,
+  shell: 'bash' | 'powershell',
+): Promise<GuardedCommand[] | null> {
+  const isPowerShell = shell === 'powershell'
+  const found = isPowerShell
+    ? await readPowerShellCommands(command, cwd)
+    : await readCommands(command, cwd)
+  return found && withNested(found, isPowerShell)
 }
 
 /** Why a shell command needs a yes from the user, in plain English, or null. */
@@ -631,12 +665,8 @@ export async function guardrailReason(
   const dirs = projectDirs
     .map(dir => comparable(dir))
     .filter(dir => !isInside(userHome, dir))
-  const found =
-    shell === 'powershell'
-      ? await readPowerShellCommands(command, cwd)
-      : await readCommands(command, cwd)
-  if (!found) return reasonFromText(command)
-  const commands = await withNested(found, shell === 'powershell')
+  const commands = await readAllCommands(command, cwd, shell)
+  if (!commands) return reasonFromText(command)
   // A specific reason says more than "runs as administrator"
   for (const cmd of commands) {
     const reason = reasonFor(cmd, dirs)

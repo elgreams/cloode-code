@@ -80,6 +80,57 @@ test('the PowerShell tool asks in bypass mode, using this computer\'s real paths
   expect((await run(FileReadTool, { file_path: join(homedir(), 'notes.txt') })).behavior).toBe('allow')
 }, 60_000)
 
+describe('PowerShell deny rules hold in bypass mode', () => {
+  const rules = ['PowerShell(Remove-Item:*)', 'PowerShell(git push:*)', 'PowerShell(Set-Content notes.txt:*)', 'Read(/prot/**)', 'Edit(/prot/**)']
+  // Too long for the parser, so this uses the fallback even with pwsh installed
+  const padding = ` #${'x'.repeat(5000)}`
+  const decide = async (command: string) => {
+    ;(await import('../utils/config.js')).enableConfigs()
+    const { PowerShellTool } = await import('../tools/PowerShellTool/PowerShellTool.js')
+    const { hasPermissionsToUseTool } = await import('../utils/permissions/permissions.js')
+    const { getEmptyToolPermissionContext } = await import('../Tool.js')
+    return (await hasPermissionsToUseTool(PowerShellTool as any, { command }, {
+      abortController: new AbortController(), messages: [], setAppState() {},
+      options: { isNonInteractiveSession: true, tools: [], mcpClients: [] },
+      getAppState: () => ({ toolPermissionContext: { ...getEmptyToolPermissionContext(), mode: 'bypassPermissions', isBypassPermissionsModeAvailable: true, alwaysDenyRules: { session: rules } } }),
+    } as any, { message: { id: 'x', content: [] } } as any, 'id')).behavior
+  }
+  beforeAll(() => setSystemForTesting(null))
+
+  const denied = [
+    'Remove-Item x', 'pwsh -Command "Remove-Item x"', 'pwsh -NoProfile -ExecutionPolicy Bypass -c "rm x"', 'powershell "del x"', `pwsh -enc ${Buffer.from('rm x', 'utf16le').toString('base64')}`, 'env pwsh -c "rm x"',
+    'cmd /c del x', 'cmd /c "echo a & del x"', 'cmd /c "if exist x del x"', "iex 'Remove-Item x'", "'Remove-Item x' | iex", `pwsh -c "iex 'rm x'"`, "& ('Remove-Item') x", '$c = "Remove-Item"; & $c x', "[scriptblock]::Create('rm x').Invoke()",
+    'Start-Process pwsh -ArgumentList "-Command","Remove-Item x"', 'Start-Process cmd -ArgumentList "/c del x"', 'Start-Process -FilePath git -ArgumentList push -Wait', '/usr/bin/git push', 'bash -c "git push"', 'sc notes.txt x',
+    'Get-Content prot/a', 'gc x,prot/a', 'type prot/a', 'cd prot; gc a', '$p = "prot/a"; gc $p', '$x = gc prot/a', 'Copy-Item prot/a b', '[IO.File]::ReadAllText("prot/a")', 'pwsh -c "gc prot/a"', 'cmd /c type prot/a', 'bash -c "cat prot/a"', 'python prot/a', 'Import-Csv prot/a.csv',
+    'Set-Content prot/a x', 'sc prot/a x', 'cd prot; sc a x', '"x" > prot/a', '"x" | Out-File prot/a', 'if (1) { sc prot/a x }', 'Copy-Item b -Destination prot/a', 'Move-Item b prot/a', '[IO.File]::WriteAllText("prot/a", "x")', '[IO.File]::Copy("b", "prot/a")', 'cmd /c "echo x > prot/a"', 'Start-Process x -RedirectStandardOutput prot/a', 'iwr https://x -OutFile prot/a',
+  ]
+  const allowed = [
+    'Write-Host "rm x"', 'echo "prot/a"', 'git commit -m "Remove-Item x"', 'git status', 'npm test > $null', 'cmd /c "dir 2>nul"', 'cmd /c echo rm x', 'pwsh -NoProfile -File build.ps1', 'Start-Process notepad -ArgumentList "rm"',
+    'Get-Content README.md', 'Set-Content other.txt x', 'Copy-Item a b', 'Get-Help Remove-Item', '"x" > out.txt', 'Get-ChildItem | ForEach-Object { $_.Name }',
+  ]
+  for (const command of denied) {
+    test(`denies: ${command}`, async () => {
+      expect([await decide(command), await decide(command + padding)]).toEqual(['deny', 'deny'])
+    }, 60_000)
+  }
+  for (const command of allowed) {
+    test(`allows: ${command}`, async () => {
+      expect([await decide(command), await decide(command + padding)]).toEqual(['allow', 'allow'])
+    }, 60_000)
+  }
+
+  test('sees through .exe names on Windows', async () => {
+    setSystemForTesting({ windows: true, home: 'C:\\Users\\me', tmp: 'C:\\tmp', env: {} })
+    try {
+      for (const command of ['cmd.exe /d /s /c "del x"', 'powershell.exe -NoProfile "rm x"']) {
+        expect([command, await decide(command)]).toEqual([command, 'deny'])
+      }
+    } finally {
+      setSystemForTesting(null)
+    }
+  }, 60_000)
+})
+
 test('the PowerShell prompt preselects No for guarded actions', async () => {
   const { powershellToolUseOptions } = await import('../components/permissions/PowerShellPermissionRequest/powershellToolUseOptions.js')
   const base = { onRejectFeedbackChange() {}, onAcceptFeedbackChange() {} }
