@@ -39,6 +39,9 @@ jobs:
           Write-Host "cli-dev.exe --version -> $v"
           if (-not $v) { throw "cli-dev.exe did not print a version" }
 
+      - name: Smoke test Glob and Grep
+        run: bun run smoke ./cli-dev.exe
+
   installer:
     name: install.ps1 one-liner (real Windows)
     runs-on: windows-latest
