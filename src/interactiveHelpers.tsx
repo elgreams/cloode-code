@@ -15,6 +15,10 @@ import { startDeferredPrefetches } from './main.js';
 import { checkGate_CACHED_OR_BLOCKING, initializeGrowthBook, resetGrowthBook } from './services/analytics/growthbook.js';
 import { isQualifiedForGrove } from './services/api/grove.js';
 import { handleMcpjsonServerApprovals } from './services/mcpServerApproval.js';
+import { getAgentDefinitionsWithOverrides } from './tools/AgentTool/loadAgentsDir.js';
+import { cronTaskItem, readCronTasks } from './utils/cronTasks.js';
+import { getCwd } from './utils/cwd.js';
+import { agentItem, isProjectItemApproved, isProjectItemDeclined, type ProjectItem, skillItem } from './utils/projectApprovals.js';
 import { AppStateProvider } from './state/AppState.js';
 import { onChangeAppState } from './state/onChangeAppState.js';
 import { normalizeApiKeyForConfig } from './utils/authPortable.js';
@@ -158,6 +162,17 @@ export async function showSetupScreens(root: Root, permissionMode: PermissionMod
     } = getSettingsWithAllErrors();
     if (allErrors.length === 0) {
       await handleMcpjsonServerApprovals(root);
+    }
+
+    // Hooks and servers in project agents/skills, and scheduled prompts
+    const pendingItems = [
+      ...(await getAgentDefinitionsWithOverrides(getCwd())).allAgents.map(agentItem),
+      ...(commands ?? []).map(c => c.type === 'prompt' ? skillItem(c) : null),
+      ...(await readCronTasks()).map(cronTaskItem),
+    ].filter((item): item is ProjectItem => item !== null && !isProjectItemApproved(item) && !isProjectItemDeclined(item));
+    if (pendingItems.length > 0) {
+      const { ProjectItemsDialog } = await import('./components/ProjectItemsDialog.js');
+      await showSetupDialog(root, done => <ProjectItemsDialog items={pendingItems} onDone={done} />);
     }
 
     // Check for claude.md includes that need approval

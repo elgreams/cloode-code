@@ -24,6 +24,7 @@ import {
   DEFAULT_CRON_JITTER_CONFIG,
   findMissedTasks,
   getCronFilePath,
+  cronTaskItem,
   hasCronTasksSync,
   jitteredNextCronRunMs,
   markCronTasksFired,
@@ -36,6 +37,7 @@ import {
   tryAcquireSchedulerLock,
 } from './cronTasksLock.js'
 import { logForDebugging } from './debug.js'
+import { isProjectItemApproved } from './projectApprovals.js'
 
 const CHECK_INTERVAL_MS = 1000
 const FILE_STABILITY_MS = 300
@@ -177,7 +179,9 @@ export function createCronScheduler(
   let isOwner = false
 
   async function load(initial: boolean) {
-    const next = await readCronTasks(dir)
+    const next = (await readCronTasks(dir)).filter(
+      t => dir !== undefined || isProjectItemApproved(cronTaskItem(t)),
+    )
     if (stopped) return
     tasks = next
 

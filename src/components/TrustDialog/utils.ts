@@ -1,3 +1,4 @@
+import { revealHiddenCharacters } from 'src/utils/revealHiddenCharacters.js'
 import type { PermissionRule } from 'src/utils/permissions/PermissionRule.js'
 import { getSettingsForSource } from 'src/utils/settings/settings.js'
 import type { SettingsJson } from 'src/utils/settings/types.js'
@@ -242,4 +243,26 @@ export function getDangerousEnvVarsSources(): string[] {
   }
 
   return sources
+}
+
+/** Short list of what the project's own config does once trusted. */
+export function getTrustDisclosures(mcpServerNames: string[]): string[] {
+  const from = (sources: string[]) => `(${sources.join(', ')})`
+  const out: string[] = []
+  const add = (label: string, sources: string[]) => {
+    if (sources.length > 0) out.push(`${label} ${from(sources)}`)
+  }
+  add('Runs hooks or a status line command', getHooksSources())
+  add('Allows some shell commands without asking', getBashPermissionSources())
+  add('Runs a command to get API keys', getApiKeyHelperSources())
+  add('Runs AWS login commands', getAwsCommandsSources())
+  add('Runs Google Cloud login commands', getGcpCommandsSources())
+  add('Runs a telemetry header command', getOtelHeadersHelperSources())
+  add('Sets environment variables', getDangerousEnvVarsSources())
+  if (mcpServerNames.length > 0) {
+    out.push(
+      `Has MCP servers, which you'll be asked about: ${revealHiddenCharacters(mcpServerNames.join(', '))}`,
+    )
+  }
+  return out
 }

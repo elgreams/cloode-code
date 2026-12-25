@@ -428,7 +428,7 @@ function isMcpServerDenied(
  * @param config Optional server config for command/URL-based matching
  * @returns true if allowed, false if blocked by policy
  */
-function isMcpServerAllowedByPolicy(
+export function isMcpServerAllowedByPolicy(
   serverName: string,
   config?: McpServerConfig,
 ): boolean {
@@ -726,7 +726,8 @@ export async function addMcpConfig(
   // Add based on scope
   switch (scope) {
     case 'project': {
-      const { servers: existingServers } = getProjectMcpConfigsFromCwd()
+      // Unexpanded, so ${SECRET} isn't written back as its value
+      const { servers: existingServers } = getProjectMcpConfigsFromCwd(false)
 
       const mcpServers: Record<string, McpServerConfig> = {}
       for (const [serverName, serverConfig] of Object.entries(
@@ -786,7 +787,8 @@ export async function removeMcpConfig(
 ): Promise<void> {
   switch (scope) {
     case 'project': {
-      const { servers: existingServers } = getProjectMcpConfigsFromCwd()
+      // Unexpanded, so ${SECRET} isn't written back as its value
+      const { servers: existingServers } = getProjectMcpConfigsFromCwd(false)
 
       if (!existingServers[name]) {
         throw new Error(`No MCP server found with name: ${name} in .mcp.json`)
@@ -854,7 +856,7 @@ export async function removeMcpConfig(
  *
  * @returns Servers with scope information and any validation errors from current directory's .mcp.json
  */
-export function getProjectMcpConfigsFromCwd(): {
+export function getProjectMcpConfigsFromCwd(expandVars = true): {
   servers: Record<string, ScopedMcpServerConfig>
   errors: ValidationError[]
 } {
@@ -867,7 +869,7 @@ export function getProjectMcpConfigsFromCwd(): {
 
   const { config, errors } = parseMcpConfigFromFilePath({
     filePath: mcpJsonPath,
-    expandVars: true,
+    expandVars,
     scope: 'project',
   })
 
@@ -901,6 +903,8 @@ export function getProjectMcpConfigsFromCwd(): {
  */
 export function getMcpConfigsByScope(
   scope: 'project' | 'user' | 'local' | 'enterprise',
+  // Pass false to see ${VAR} references as written instead of their values
+  expandVars = true,
 ): {
   servers: Record<string, ScopedMcpServerConfig>
   errors: ValidationError[]
@@ -939,7 +943,7 @@ export function getMcpConfigsByScope(
 
         const { config, errors } = parseMcpConfigFromFilePath({
           filePath: mcpJsonPath,
-          expandVars: true,
+          expandVars,
           scope: 'project',
         })
 

@@ -15,7 +15,7 @@ import { getFsImplementation } from '../../utils/fsOperations.js';
 import { gracefulShutdownSync } from '../../utils/gracefulShutdown.js';
 import { Select } from '../CustomSelect/index.js';
 import { PermissionDialog } from '../permissions/PermissionDialog.js';
-import { getApiKeyHelperSources, getAwsCommandsSources, getBashPermissionSources, getDangerousEnvVarsSources, getGcpCommandsSources, getHooksSources, getOtelHeadersHelperSources } from './utils.js';
+import { getApiKeyHelperSources, getAwsCommandsSources, getBashPermissionSources, getDangerousEnvVarsSources, getGcpCommandsSources, getHooksSources, getOtelHeadersHelperSources, getTrustDisclosures } from './utils.js';
 type Props = {
   onDone(): void;
   commands?: Command[];
@@ -44,6 +44,7 @@ export function TrustDialog(t0) {
     t2 = $[1];
   }
   const hasMcpServers = t2.length > 0;
+  const [disclosures] = React.useState(() => getTrustDisclosures(t2));
   let t3;
   if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
     t3 = getHooksSources();
@@ -254,7 +255,7 @@ export function TrustDialog(t0) {
   }
   let t23;
   if ($[30] !== t21 || $[31] !== t22) {
-    t23 = <PermissionDialog color="warning" titleColor="warning" title="Accessing workspace:"><Box flexDirection="column" gap={1} paddingTop={1}>{t16}{t17}{t18}{t19}{t21}{t22}</Box></PermissionDialog>;
+    t23 = <PermissionDialog color="warning" titleColor="warning" title="Accessing workspace:"><Box flexDirection="column" gap={1} paddingTop={1}>{t16}{t17}{t18}{disclosures.length > 0 && <Box flexDirection="column"><Text bold={true}>If you trust it, this project:</Text>{disclosures.map((d, i) => <Text key={i}>{"  • "}{d}</Text>)}</Box>}{t19}{t21}{t22}</Box></PermissionDialog>;
     $[30] = t21;
     $[31] = t22;
     $[32] = t23;

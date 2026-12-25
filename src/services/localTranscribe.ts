@@ -24,7 +24,7 @@ import { logForDebugging } from '../utils/debug.js'
 import { toError } from '../utils/errors.js'
 import { logError } from '../utils/log.js'
 import { getProxyFetchOptions } from '../utils/proxy.js'
-import { getInitialSettings } from '../utils/settings/settings.js'
+import { getTrustedSettings } from '../utils/settings/settings.js'
 import {
   getProvisionedWhisper,
   provisionWhisper,
@@ -54,7 +54,9 @@ type SttConfig = {
 
 // Resolve STT config from env overrides (highest priority) then settings.json.
 function getSttConfig(): SttConfig {
-  const settings = getInitialSettings()
+  // Trusted sources only: these pick a program to run and where audio and the
+  // API key are sent.
+  const settings = getTrustedSettings()
   const binary = process.env.VOICE_STT_BINARY || settings.voiceSttBinary
   const modelPath =
     process.env.VOICE_STT_MODEL_PATH || settings.voiceSttModelPath

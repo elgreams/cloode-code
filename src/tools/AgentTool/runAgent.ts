@@ -20,7 +20,12 @@ import {
   connectToServer,
   fetchToolsForClient,
 } from '../../services/mcp/client.js'
-import { getMcpConfigByName } from '../../services/mcp/config.js'
+import {
+  getMcpConfigByName,
+  isMcpServerAllowedByPolicy,
+} from '../../services/mcp/config.js'
+import { getProjectMcpServerStatus } from '../../services/mcp/utils.js'
+import { isAgentApproved } from '../../utils/projectApprovals.js'
 import type {
   MCPServerConnection,
   ScopedMcpServerConfig,
@@ -126,6 +131,14 @@ async function initializeAgentMcpServers(
     }
   }
 
+  if (!isAgentApproved(agentDefinition)) {
+    logForDebugging(
+      `[Agent: ${agentDefinition.agentType}] Skipping MCP servers: not approved for this project`,
+      { level: 'warn' },
+    )
+    return { clients: parentClients, tools: [], cleanup: async () => {} }
+  }
+
   const agentClients: MCPServerConnection[] = []
   // Track which clients were newly created (inline definitions) vs. shared from parent
   // Only newly created clients should be cleaned up when the agent finishes
@@ -149,6 +162,16 @@ async function initializeAgentMcpServers(
         )
         continue
       }
+      if (
+        config.scope === 'project' &&
+        getProjectMcpServerStatus(spec) !== 'approved'
+      ) {
+        logForDebugging(
+          `[Agent: ${agentDefinition.agentType}] MCP server not approved: ${spec}`,
+          { level: 'warn' },
+        )
+        continue
+      }
     } else {
       // Inline definition as { [name]: config }
       // These are agent-specific servers that should be cleaned up
@@ -167,6 +190,10 @@ async function initializeAgentMcpServers(
         scope: 'dynamic' as const,
       } as ScopedMcpServerConfig
       isNewlyCreated = true
+    }
+
+    if (!isMcpServerAllowedByPolicy(name, config)) {
+      continue
     }
 
     // Connect to the server
@@ -564,7 +591,11 @@ export async function* runAgent({
   const hooksAllowedForThisAgent =
     !isRestrictedToPluginOnly('hooks') ||
     isSourceAdminTrusted(agentDefinition.source)
-  if (agentDefinition.hooks && hooksAllowedForThisAgent) {
+  if (
+    agentDefinition.hooks &&
+    hooksAllowedForThisAgent &&
+    isAgentApproved(agentDefinition)
+  ) {
     registerFrontmatterHooks(
       rootSetAppState,
       agentId,

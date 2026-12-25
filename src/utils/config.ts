@@ -118,6 +118,9 @@ export type ProjectConfig = {
   enabledMcpjsonServers?: string[]
   disabledMcpjsonServers?: string[]
   enableAllProjectMcpServers?: boolean
+  // Hashes of repo-provided items the user approved (see projectApprovals.ts)
+  approvedProjectItems?: string[]
+  declinedProjectItems?: string[]
   // List of disabled MCP servers (all scopes) - used for enable/disable toggle
   disabledMcpServers?: string[]
   // Opt-in list for built-in MCP servers that default to disabled

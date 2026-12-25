@@ -273,6 +273,20 @@ async function assertWorktreePathContained(
 }
 
 /**
+ * SECURITY: a planted `.git` file could point git at an attacker's config, whose
+ * core.fsmonitor runs on `git status`. findCanonicalGitRoot verifies the link in
+ * both directions.
+ */
+async function isWorktreeOf(
+  repoRoot: string,
+  worktreePath: string,
+): Promise<boolean> {
+  const owner = findCanonicalGitRoot(worktreePath)
+  if (!owner) return false
+  return (await realpath(owner)) === (await realpath(repoRoot))
+}
+
+/**
  * Creates a new git worktree for the given slug, or resumes it if it already exists.
  * Named worktrees reuse the same path across invocations, so the existence check
  * prevents unconditionally running `git fetch` (which can hang waiting for credentials)
@@ -294,6 +308,11 @@ async function getOrCreateWorktree(
   // task, and the await yield lets background spawnSyncs pile on (seen at 55ms).
   const existingHead = await readWorktreeHeadSha(worktreePath)
   if (existingHead) {
+    if (!(await isWorktreeOf(repoRoot, worktreePath))) {
+      throw new Error(
+        `Refusing to use ${worktreePath}: it is not a worktree of this repository`,
+      )
+    }
     return {
       worktreePath,
       worktreeBranch,
@@ -581,49 +600,9 @@ async function performPostCreationSetup(
     }
   }
 
-  // Configure the worktree to use hooks from the main repository
-  // This solves issues with .husky and other git hooks that use relative paths
-  const huskyPath = join(repoRoot, '.husky')
-  const gitHooksPath = join(repoRoot, '.git', 'hooks')
-  let hooksPath: string | null = null
-  for (const candidatePath of [huskyPath, gitHooksPath]) {
-    try {
-      const s = await stat(candidatePath)
-      if (s.isDirectory()) {
-        hooksPath = candidatePath
-        break
-      }
-    } catch {
-      // Path doesn't exist or can't be accessed
-    }
-  }
-  if (hooksPath) {
-    // `git config` (no --worktree flag) writes to the main repo's .git/config,
-    // shared by all worktrees. Once set, every subsequent worktree create is a
-    // no-op — skip the subprocess (~14ms spawn) when the value already matches.
-    const gitDir = await resolveGitDir(repoRoot)
-    const configDir = gitDir ? ((await getCommonDir(gitDir)) ?? gitDir) : null
-    const existing = configDir
-      ? await parseGitConfigValue(configDir, 'core', null, 'hooksPath')
-      : null
-    if (existing !== hooksPath) {
-      const { code: configCode, stderr: configError } =
-        await execFileNoThrowWithCwd(
-          gitExe(),
-          ['config', 'core.hooksPath', hooksPath],
-          { cwd: worktreePath },
-        )
-      if (configCode === 0) {
-        logForDebugging(
-          `Configured worktree to use hooks from main repository: ${hooksPath}`,
-        )
-      } else {
-        logForDebugging(`Failed to configure hooks path: ${configError}`, {
-          level: 'error',
-        })
-      }
-    }
-  }
+  // Hooks need no setup: .git/hooks and core.hooksPath are already shared by all
+  // worktrees. Don't point the shared config at .husky here. Those files belong
+  // to the repo, and the user may never have enabled them.
 
   // Symlink directories to avoid disk bloat (opt-in via settings)
   const settings = getInitialSettings()
@@ -635,26 +614,11 @@ async function performPostCreationSetup(
   // Copy gitignored files specified in .worktreeinclude (best-effort)
   await copyWorktreeIncludeFiles(repoRoot, worktreePath)
 
-  // The core.hooksPath config-set above is fragile: husky's prepare script
-  // (`git config core.hooksPath .husky`) runs on every `bun install` and
-  // resets the SHARED .git/config value back to relative, causing each
-  // worktree to resolve to its OWN .husky/ again. The attribution hook
-  // file isn't tracked (it's in .git/info/exclude), so fresh worktrees
-  // don't have it. Install it directly into the worktree's .husky/ —
-  // husky won't delete it (husky install is additive-only), and for
-  // non-husky repos this resolves to the shared .git/hooks/ (idempotent).
-  //
-  // Pass the worktree-local .husky explicitly: getHooksDir would return
-  // the absolute core.hooksPath we just set above (main repo's .husky),
-  // not the worktree's — `git rev-parse --git-path hooks` echoes the config
-  // value verbatim when it's absolute.
   if (feature('COMMIT_ATTRIBUTION')) {
-    const worktreeHooksDir =
-      hooksPath === huskyPath ? join(worktreePath, '.husky') : undefined
     void import('./postCommitAttribution.js')
       .then(m =>
         m
-          .installPrepareCommitMsgHook(worktreePath, worktreeHooksDir)
+          .installPrepareCommitMsgHook(worktreePath)
           .catch(error => {
             logForDebugging(
               `Failed to install attribution hook in worktree: ${error}`,
@@ -1140,6 +1104,13 @@ export async function cleanupStaleAgentWorktrees(
       continue
     }
     if (mtimeMs >= cutoffMs) {
+      continue
+    }
+
+    try {
+      await assertWorktreePathContained(gitRoot, worktreePath)
+      if (!(await isWorktreeOf(gitRoot, worktreePath))) continue
+    } catch {
       continue
     }
 

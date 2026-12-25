@@ -2,6 +2,9 @@ import { c as _c } from "react/compiler-runtime";
 import React from 'react';
 import { type AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS, logEvent } from 'src/services/analytics/index.js';
 import { getSettings_DEPRECATED, updateSettingsForSource } from '../utils/settings/settings.js';
+import { Text } from '../ink.js';
+import { describeMcpServer, getProjectMcpItem } from '../services/mcp/utils.js';
+import { approveProjectItems } from '../utils/projectApprovals.js';
 import { Select } from './CustomSelect/index.js';
 import { Dialog } from './design-system/Dialog.js';
 import { MCPServerDialogCopy } from './MCPServerDialogCopy.js';
@@ -23,20 +26,9 @@ export function MCPServerApprovalDialog(t0) {
       });
       bb2: switch (value) {
         case "yes":
-        case "yes_all":
           {
-            const currentSettings_0 = getSettings_DEPRECATED() || {};
-            const enabledServers = currentSettings_0.enabledMcpjsonServers || [];
-            if (!enabledServers.includes(serverName)) {
-              updateSettingsForSource("localSettings", {
-                enabledMcpjsonServers: [...enabledServers, serverName]
-              });
-            }
-            if (value === "yes_all") {
-              updateSettingsForSource("localSettings", {
-                enableAllProjectMcpServers: true
-              });
-            }
+            const item = getProjectMcpItem(serverName);
+            if (item) approveProjectItems([item]);
             onDone();
             break bb2;
           }
@@ -79,9 +71,6 @@ export function MCPServerApprovalDialog(t0) {
   let t5;
   if ($[6] === Symbol.for("react.memo_cache_sentinel")) {
     t5 = [{
-      label: "Use this and all future MCP servers in this project",
-      value: "yes_all"
-    }, {
       label: "Use this MCP server",
       value: "yes"
     }, {
@@ -94,7 +83,7 @@ export function MCPServerApprovalDialog(t0) {
   }
   let t6;
   if ($[7] !== onChange) {
-    t6 = <Select options={t5} onChange={value_0 => onChange(value_0 as 'yes_all' | 'yes' | 'no')} onCancel={() => onChange("no")} />;
+    t6 = <Select options={t5} onChange={value_0 => onChange(value_0 as 'yes' | 'no')} onCancel={() => onChange("no")} />;
     $[7] = onChange;
     $[8] = t6;
   } else {
@@ -102,7 +91,7 @@ export function MCPServerApprovalDialog(t0) {
   }
   let t7;
   if ($[9] !== t2 || $[10] !== t3 || $[11] !== t6) {
-    t7 = <Dialog title={t2} color="warning" onCancel={t3}>{t4}{t6}</Dialog>;
+    t7 = <Dialog title={t2} color="warning" onCancel={t3}>{t4}<Text>Runs: {describeMcpServer(getProjectMcpItem(serverName)?.content ?? {})}</Text>{t6}</Dialog>;
     $[9] = t2;
     $[10] = t3;
     $[11] = t6;

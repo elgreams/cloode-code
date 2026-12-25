@@ -25,6 +25,7 @@ import { isFsInaccessible } from './errors.js'
 import { getFsImplementation } from './fsOperations.js'
 import { safeParseJSON } from './json.js'
 import { logError } from './log.js'
+import { approveProjectItems, type ProjectItem } from './projectApprovals.js'
 import { jsonStringify } from './slowOperations.js'
 
 export type CronTask = {
@@ -72,6 +73,15 @@ export type CronTask = {
 type CronFile = { tasks: CronTask[] }
 
 const CRON_FILE_REL = join('.claude', 'scheduled_tasks.json')
+
+/** SECURITY: the file can come from the repo, so tasks in it need approval. */
+export function cronTaskItem(task: CronTask): ProjectItem {
+  return {
+    kind: 'schedule',
+    name: task.id,
+    content: [task.cron, task.prompt, !!task.recurring],
+  }
+}
 
 /**
  * Path to the cron file. `dir` defaults to getProjectRoot() — pass it
@@ -222,6 +232,8 @@ export async function addCronTask(
   const tasks = await readCronTasks()
   tasks.push(task)
   await writeCronTasks(tasks)
+  // CronCreate already asked the user about this one
+  approveProjectItems([cronTaskItem(task)])
   return id
 }
 

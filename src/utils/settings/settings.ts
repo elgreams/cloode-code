@@ -819,6 +819,19 @@ export function getInitialSettings(): SettingsJson {
  */
 export const getSettings_DEPRECATED = getInitialSettings
 
+/**
+ * Settings from sources a repo can't provide. Use for anything that approves,
+ * loosens or redirects something: .claude/settings.json and settings.local.json
+ * can both be committed.
+ */
+export function getTrustedSettings(): SettingsJson {
+  return {
+    ...getSettingsForSource('userSettings'),
+    ...getSettingsForSource('flagSettings'),
+    ...getSettingsForSource('policySettings'),
+  }
+}
+
 export type SettingsWithSources = {
   effective: SettingsJson
   /** Ordered low-to-high priority — later entries override earlier ones. */

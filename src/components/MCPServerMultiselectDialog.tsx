@@ -3,6 +3,8 @@ import partition from 'lodash-es/partition.js';
 import React, { useCallback } from 'react';
 import { logEvent } from 'src/services/analytics/index.js';
 import { Box, Text } from '../ink.js';
+import { describeMcpServer, getProjectMcpItem } from '../services/mcp/utils.js';
+import { approveProjectItems } from '../utils/projectApprovals.js';
 import { getSettings_DEPRECATED, updateSettingsForSource } from '../utils/settings/settings.js';
 import { ConfigurableShortcutHint } from './ConfigurableShortcutHint.js';
 import { SelectMulti } from './CustomSelect/SelectMulti.js';
@@ -24,7 +26,6 @@ export function MCPServerMultiselectDialog(t0) {
   if ($[0] !== onDone || $[1] !== serverNames) {
     t1 = function onSubmit(selectedServers) {
       const currentSettings = getSettings_DEPRECATED() || {};
-      const enabledServers = currentSettings.enabledMcpjsonServers || [];
       const disabledServers = currentSettings.disabledMcpjsonServers || [];
       const [approvedServers, rejectedServers] = partition(serverNames, server => selectedServers.includes(server));
       logEvent("tengu_mcp_multidialog_choice", {
@@ -32,10 +33,7 @@ export function MCPServerMultiselectDialog(t0) {
         rejected: rejectedServers.length
       });
       if (approvedServers.length > 0) {
-        const newEnabledServers = [...new Set([...enabledServers, ...approvedServers])];
-        updateSettingsForSource("localSettings", {
-          enabledMcpjsonServers: newEnabledServers
-        });
+        approveProjectItems(approvedServers.map(getProjectMcpItem).filter(item => item !== null));
       }
       if (rejectedServers.length > 0) {
         const newDisabledServers = [...new Set([...disabledServers, ...rejectedServers])];
@@ -88,7 +86,7 @@ export function MCPServerMultiselectDialog(t0) {
   }
   let t6;
   if ($[9] !== handleEscRejectAll || $[10] !== onSubmit || $[11] !== serverNames || $[12] !== t5) {
-    t6 = <SelectMulti options={t5} defaultValue={serverNames} onSubmit={onSubmit} onCancel={handleEscRejectAll} hideIndexes={true} />;
+    t6 = <SelectMulti options={t5} defaultValue={[]} onSubmit={onSubmit} onCancel={handleEscRejectAll} hideIndexes={true} />;
     $[9] = handleEscRejectAll;
     $[10] = onSubmit;
     $[11] = serverNames;
@@ -126,7 +124,7 @@ export function MCPServerMultiselectDialog(t0) {
 }
 function _temp(server_0) {
   return {
-    label: server_0,
+    label: `${server_0}: ${describeMcpServer(getProjectMcpItem(server_0)?.content ?? {})}`,
     value: server_0
   };
 }

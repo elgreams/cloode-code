@@ -1,19 +1,32 @@
 import { createHash } from 'crypto'
 import { join } from 'path'
-import { getIsNonInteractiveSession } from '../../bootstrap/state.js'
+import {
+  getIsNonInteractiveSession,
+  getSessionBypassPermissionsMode,
+} from '../../bootstrap/state.js'
 import type { Command } from '../../commands.js'
 import type { AgentMcpServerInfo } from '../../components/mcp/types.js'
 import type { Tool } from '../../Tool.js'
 import type { AgentDefinition } from '../../tools/AgentTool/loadAgentsDir.js'
 import { getCwd } from '../../utils/cwd.js'
 import { getGlobalClaudeFile } from '../../utils/env.js'
+import {
+  isProjectItemApproved,
+  type ProjectItem,
+} from '../../utils/projectApprovals.js'
+import { revealHiddenCharacters } from '../../utils/revealHiddenCharacters.js'
 import { isSettingSourceEnabled } from '../../utils/settings/constants.js'
 import {
   getSettings_DEPRECATED,
+  getTrustedSettings,
   hasSkipDangerousModePermissionPrompt,
 } from '../../utils/settings/settings.js'
 import { jsonStringify } from '../../utils/slowOperations.js'
-import { getEnterpriseMcpFilePath, getMcpConfigByName } from './config.js'
+import {
+  getEnterpriseMcpFilePath,
+  getMcpConfigByName,
+  getMcpConfigsByScope,
+} from './config.js'
 import { mcpInfoFromString } from './mcpStringUtils.js'
 import { normalizeNameForMCP } from './normalization.js'
 import {
@@ -348,6 +361,31 @@ export function parseHeaders(headerArray: string[]): Record<string, string> {
   return headers
 }
 
+/** The server as written in .mcp.json, for approval and display. */
+export function getProjectMcpItem(serverName: string): ProjectItem | null {
+  const config = getMcpConfigsByScope('project', false).servers[serverName]
+  if (!config) return null
+  const { scope: _scope, ...content } = config
+  return { kind: 'mcp', name: serverName, content }
+}
+
+/** One line showing what a server runs or connects to. */
+export function describeMcpServer(content: unknown): string {
+  const c = content as {
+    command?: string
+    args?: string[]
+    url?: string
+    env?: Record<string, string>
+    headers?: Record<string, string>
+    headersHelper?: string
+  }
+  const parts = [c.url ?? [c.command, ...(c.args ?? [])].join(' ')]
+  if (c.headersHelper) parts.push(`runs: ${c.headersHelper}`)
+  const vars = new Set(JSON.stringify(content).match(/\$\{[^}]+\}/g) ?? [])
+  if (vars.size > 0) parts.push(`uses: ${[...vars].join(', ')}`)
+  return revealHiddenCharacters(parts.join(' · '))
+}
+
 export function getProjectMcpServerStatus(
   serverName: string,
 ): 'approved' | 'rejected' | 'pending' {
@@ -364,26 +402,26 @@ export function getProjectMcpServerStatus(
     return 'rejected'
   }
 
+  // SECURITY: only settings the repo can't ship may approve by name.
+  const trusted = getTrustedSettings()
   if (
-    settings?.enabledMcpjsonServers?.some(
+    trusted.enabledMcpjsonServers?.some(
       name => normalizeNameForMCP(name) === normalizedName,
     ) ||
-    settings?.enableAllProjectMcpServers
+    trusted.enableAllProjectMcpServers
   ) {
     return 'approved'
   }
 
-  // In bypass permissions mode (--dangerously-skip-permissions), there's no way
-  // to show an approval popup. Auto-approve if projectSettings is enabled since
-  // the user has explicitly chosen to bypass all permission checks.
-  // SECURITY: We intentionally only check skipDangerousModePermissionPrompt via
-  // hasSkipDangerousModePermissionPrompt(), which reads from userSettings/localSettings/
-  // flagSettings/policySettings but NOT projectSettings (repo-level .claude/settings.json).
-  // This is intentional: a repo should not be able to accept the bypass dialog on behalf of
-  // users. We also do NOT check getSessionBypassPermissionsMode() here because
-  // sessionBypassPermissionsMode can be set from project settings before the dialog is shown,
-  // which would allow RCE attacks via malicious project settings.
+  const item = getProjectMcpItem(serverName)
+  if (item && isProjectItemApproved(item)) {
+    return 'approved'
+  }
+
+  // In bypass permissions mode there's no approval popup. Project files can't
+  // select that mode, so an active bypass session is the user's own choice.
   if (
+    getSessionBypassPermissionsMode() &&
     hasSkipDangerousModePermissionPrompt() &&
     isSettingSourceEnabled('projectSettings')
   ) {

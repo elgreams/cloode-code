@@ -239,7 +239,21 @@ export type MemoryFileInfo = {
   // cache provides dedup + change detection, but Edit/Write still require an
   // explicit Read before proceeding.
   contentDiffersFromDisk?: boolean
+  // Set when the file is a symlink that leads out of its project
+  externalTarget?: string
   rawContent?: string
+}
+
+/** Where a project memory file really lives, if a symlink leads out of the project. */
+function getExternalTarget(filePath: string, resolved: string): string | null {
+  const dir = dirname(filePath)
+  const root = findGitRoot(dir) ?? dir
+  return [root, getOriginalCwd()].some(allowed => {
+    const real = safeResolvePath(getFsImplementation(), allowed).resolvedPath
+    return pathInWorkingPath(resolved, real)
+  })
+    ? null
+    : resolved
 }
 
 function pathInOriginalCwd(path: string): boolean {
@@ -642,6 +656,16 @@ export async function processMemoryFile(
     filePath,
   )
 
+  // SECURITY: a repo can commit CLAUDE.md or an include as a symlink to e.g.
+  // ~/.aws/credentials. Treat those like external includes.
+  const externalTarget =
+    isSymlink && (type === 'Project' || type === 'Local')
+      ? getExternalTarget(filePath, resolvedPath)
+      : null
+  if (externalTarget && !includeExternal) {
+    return []
+  }
+
   processedPaths.add(normalizedPath)
   if (isSymlink) {
     processedPaths.add(normalizePathForComparison(resolvedPath))
@@ -651,6 +675,10 @@ export async function processMemoryFile(
     await safelyReadMemoryFileAsync(filePath, type, resolvedPath)
   if (!memoryFile || !memoryFile.content.trim()) {
     return []
+  }
+
+  if (externalTarget) {
+    memoryFile.externalTarget = externalTarget
   }
 
   // Add parent information
@@ -1406,7 +1434,9 @@ export function getExternalClaudeMdIncludes(
 ): ExternalClaudeMdInclude[] {
   const externals: ExternalClaudeMdInclude[] = []
   for (const file of files) {
-    if (file.type !== 'User' && file.parent && !pathInOriginalCwd(file.path)) {
+    if (file.externalTarget) {
+      externals.push({ path: file.externalTarget, parent: file.path })
+    } else if (file.type !== 'User' && file.parent && !pathInOriginalCwd(file.path)) {
       externals.push({ path: file.path, parent: file.parent })
     }
   }

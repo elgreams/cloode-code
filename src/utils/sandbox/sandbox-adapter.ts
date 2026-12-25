@@ -20,7 +20,8 @@ import {
   SandboxRuntimeConfigSchema,
   SandboxViolationStore,
 } from '@anthropic-ai/sandbox-runtime'
-import { rmSync, statSync } from 'fs'
+import { realpathSync, rmSync, statSync } from 'fs'
+import { findCanonicalGitRoot } from '../git.js'
 import { readFile } from 'fs/promises'
 import { memoize } from 'lodash-es'
 import { join, resolve, sep } from 'path'
@@ -435,7 +436,13 @@ async function detectWorktreeMainRepoPath(cwd: string): Promise<string | null> {
     const marker = `${sep}.git${sep}worktrees${sep}`
     const markerIndex = gitdir.lastIndexOf(marker)
     if (markerIndex > 0) {
-      return gitdir.substring(0, markerIndex)
+      // SECURITY: this path becomes writable in the sandbox, and .git may be
+      // forged. Only accept it if the main repo links back to this worktree.
+      const mainRepo = gitdir.substring(0, markerIndex)
+      const verified = findCanonicalGitRoot(cwd)
+      return verified && realpathSync(verified) === realpathSync(mainRepo)
+        ? mainRepo
+        : null
     }
     return null
   } catch {
