@@ -1,3 +1,6 @@
+import { pathExists } from '../file.js'
+import { isPluginFile } from './pluginPaths.js'
+import { getTrustedPluginConfig } from './projectPlugins.js'
 import type {
   McpbManifest,
   McpbUserConfigurationOption,
@@ -15,9 +18,10 @@ import { getFsImplementation } from '../fsOperations.js'
 import { logError } from '../log.js'
 import { getSecureStorage } from '../secureStorage/index.js'
 import {
-  getSettings_DEPRECATED,
+  getSettingsForSource,
   updateSettingsForSource,
 } from '../settings/settings.js'
+import type { SettingsJson } from '../settings/types.js'
 import { jsonParse, jsonStringify } from '../slowOperations.js'
 import { getSystemDirectories } from '../systemDirectories.js'
 import { classifyFetchError, logPluginFetch } from './fetchTelemetry.js'
@@ -143,9 +147,8 @@ export function loadMcpServerUserConfig(
   serverName: string,
 ): UserConfigValues | null {
   try {
-    const settings = getSettings_DEPRECATED()
     const nonSensitive =
-      settings.pluginConfigs?.[pluginId]?.mcpServers?.[serverName]
+      getTrustedPluginConfig(pluginId).mcpServers?.[serverName]
 
     const sensitive =
       getSecureStorage().read()?.pluginSecrets?.[
@@ -286,7 +289,12 @@ export function saveMcpServerUserConfig(
     // sensitive keys doesn't scrub them, the disk copy merges back in. Instead:
     // set each sensitive key to explicit `undefined` — mergeWith (with the
     // customizer at settings.ts:349) treats explicit undefined as a delete.
-    const settings = getSettings_DEPRECATED()
+    // The user's own file only; merged settings would leak the project's into it
+    const settings: Pick<SettingsJson, 'pluginConfigs'> = {
+      pluginConfigs: structuredClone(
+        getSettingsForSource('userSettings')?.pluginConfigs,
+      ),
+    }
     const existingInSettings =
       settings.pluginConfigs?.[pluginId]?.mcpServers?.[serverName] ?? {}
     const keysToScrubFromSettings = Object.keys(existingInSettings).filter(k =>
@@ -809,6 +817,12 @@ export async function loadMcpbFile(
   } else {
     // Load from local path
     const localPath = join(pluginPath, source)
+    if (
+      !(await isPluginFile(pluginPath, localPath)) &&
+      (await pathExists(localPath))
+    ) {
+      throw new Error(`MCPB file is outside the plugin: ${source}`)
+    }
 
     if (onProgress) {
       onProgress(`Loading ${source}...`)

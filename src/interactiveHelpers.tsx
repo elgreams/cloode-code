@@ -18,6 +18,8 @@ import { handleMcpjsonServerApprovals } from './services/mcpServerApproval.js';
 import { getAgentDefinitionsWithOverrides } from './tools/AgentTool/loadAgentsDir.js';
 import { cronTaskItem, readCronTasks } from './utils/cronTasks.js';
 import { getCwd } from './utils/cwd.js';
+import { clearAllCaches } from './utils/plugins/cacheUtils.js';
+import { getProjectPluginItems } from './utils/plugins/projectPlugins.js';
 import { agentItem, isProjectItemApproved, isProjectItemDeclined, type ProjectItem, skillItem } from './utils/projectApprovals.js';
 import { AppStateProvider } from './state/AppState.js';
 import { onChangeAppState } from './state/onChangeAppState.js';
@@ -169,10 +171,13 @@ export async function showSetupScreens(root: Root, permissionMode: PermissionMod
       ...(await getAgentDefinitionsWithOverrides(getCwd())).allAgents.map(agentItem),
       ...(commands ?? []).map(c => c.type === 'prompt' ? skillItem(c) : null),
       ...(await readCronTasks()).map(cronTaskItem),
+      ...getProjectPluginItems(),
     ].filter((item): item is ProjectItem => item !== null && !isProjectItemApproved(item) && !isProjectItemDeclined(item));
     if (pendingItems.length > 0) {
       const { ProjectItemsDialog } = await import('./components/ProjectItemsDialog.js');
       await showSetupDialog(root, done => <ProjectItemsDialog items={pendingItems} onDone={done} />);
+      // Plugins were first loaded before the answer was known
+      clearAllCaches();
     }
 
     // Check for claude.md includes that need approval

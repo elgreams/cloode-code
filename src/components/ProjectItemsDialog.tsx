@@ -9,7 +9,9 @@ const KIND_LABEL: Record<ProjectItem['kind'], string> = {
   mcp: 'MCP server',
   agent: 'Agent',
   skill: 'Skill',
-  schedule: 'Scheduled prompt'
+  schedule: 'Scheduled prompt',
+  plugin: 'Plugin (can run commands)',
+  marketplace: 'Plugin marketplace'
 };
 
 type Props = {

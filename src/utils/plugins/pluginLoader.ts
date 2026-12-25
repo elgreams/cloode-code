@@ -83,7 +83,6 @@ import {
 import type { HooksSettings } from '../settings/types.js'
 import { SettingsSchema } from '../settings/types.js'
 import { jsonParse, jsonStringify } from '../slowOperations.js'
-import { getAddDirEnabledPlugins } from './addDirPluginSettings.js'
 import { verifyAndDemote } from './dependencyResolver.js'
 import { classifyFetchError, logPluginFetch } from './fetchTelemetry.js'
 import { checkGitAvailable } from './gitAvailability.js'
@@ -104,8 +103,11 @@ import {
 import { getPluginSeedDirs, getPluginsDirectory } from './pluginDirectories.js'
 import { parsePluginIdentifier } from './pluginIdentifier.js'
 import { validatePathWithinBase } from './pluginInstallationHelpers.js'
+import { isPluginFile, isWithin, resolveLocalPlugin } from './pluginPaths.js'
+import { getApprovedEnabledPlugins } from './projectPlugins.js'
 import { calculatePluginVersion } from './pluginVersioning.js'
 import {
+  NpmPackageNameSchema,
   type CommandMetadata,
   PluginHooksSchema,
   PluginIdSchema,
@@ -287,64 +289,52 @@ export async function resolvePluginPath(
 }
 
 /**
- * Recursively copy a directory.
- * Exported for testing purposes.
+ * Recursively copy a directory. Exported for testing purposes.
+ *
+ * Links within `src` stay links. Links to elsewhere in `sharedRoot` (the
+ * marketplace) are replaced by what they point to, so the copy stands alone.
+ * SECURITY: links that lead anywhere else are left out.
  */
-export async function copyDir(src: string, dest: string): Promise<void> {
-  await getFsImplementation().mkdir(dest)
+export async function copyDir(
+  src: string,
+  dest: string,
+  sharedRoot: string = src,
+): Promise<void> {
+  const top = await realpath(src)
+  const root = await realpath(sharedRoot)
 
-  const entries = await readdir(src, { withFileTypes: true })
-
-  for (const entry of entries) {
-    const srcPath = join(src, entry.name)
-    const destPath = join(dest, entry.name)
-
-    if (entry.isDirectory()) {
-      await copyDir(srcPath, destPath)
-    } else if (entry.isFile()) {
-      await copyFile(srcPath, destPath)
-    } else if (entry.isSymbolicLink()) {
-      const linkTarget = await readlink(srcPath)
-
-      // Resolve the symlink to get the actual target path
-      // This prevents circular symlinks when src and dest overlap (e.g., via symlink chains)
-      let resolvedTarget: string
-      try {
-        resolvedTarget = await realpath(srcPath)
-      } catch {
-        // Broken symlink - copy the raw link target as-is
-        await symlink(linkTarget, destPath)
-        continue
-      }
-
-      // Resolve the source directory to handle symlinked source dirs
-      let resolvedSrc: string
-      try {
-        resolvedSrc = await realpath(src)
-      } catch {
-        resolvedSrc = src
-      }
-
-      // Check if target is within the source tree (using proper path prefix matching)
-      const srcPrefix = resolvedSrc.endsWith(sep)
-        ? resolvedSrc
-        : resolvedSrc + sep
-      if (
-        resolvedTarget.startsWith(srcPrefix) ||
-        resolvedTarget === resolvedSrc
-      ) {
-        // Target is within source tree - create relative symlink that preserves
-        // the same structure in the destination
-        const targetRelativeToSrc = relative(resolvedSrc, resolvedTarget)
-        const destTargetPath = join(dest, targetRelativeToSrc)
-        const relativeLinkPath = relative(dirname(destPath), destTargetPath)
-        await symlink(relativeLinkPath, destPath)
-      } else {
-        // Target is outside source tree - use absolute resolved path
-        await symlink(resolvedTarget, destPath)
+  // `linked` holds the folders reached through links, to stop at cycles
+  async function copy(
+    from: string,
+    to: string,
+    linked: string[],
+  ): Promise<void> {
+    await getFsImplementation().mkdir(to)
+    for (const entry of await readdir(from, { withFileTypes: true })) {
+      const srcPath = join(from, entry.name)
+      const destPath = join(to, entry.name)
+      if (entry.isDirectory()) {
+        await copy(srcPath, destPath, linked)
+      } else if (entry.isFile()) {
+        await copyFile(srcPath, destPath)
+      } else if (entry.isSymbolicLink()) {
+        const target = await realpath(srcPath).catch(() => null)
+        if (target && linked.length === 0 && isWithin(target, top)) {
+          const copied = join(dest, relative(top, target))
+          await symlink(relative(dirname(destPath), copied), destPath)
+        } else if (!target || !isWithin(target, root)) {
+          logForDebugging(`Not copying link that leaves the plugin: ${srcPath}`, {
+            level: 'warn',
+          })
+        } else if ((await stat(target)).isFile()) {
+          await copyFile(target, destPath)
+        } else if (![top, ...linked].some(dir => isWithin(dir, target))) {
+          await copy(target, destPath, [...linked, target])
+        }
       }
     }
   }
+  await copy(src, dest, [])
 }
 
 /**
@@ -413,13 +403,13 @@ export async function copyPluginToVersionedCache(
   // For local plugins: copy entry.source directory (the single source of truth)
   // For remote plugins: marketplaceDir is undefined, fall back to copying sourcePath
   if (entry && typeof entry.source === 'string' && marketplaceDir) {
-    const sourceDir = validatePathWithinBase(marketplaceDir, entry.source)
+    const sourceDir = await resolveLocalPlugin(marketplaceDir, entry.source)
 
     logForDebugging(
       `Copying source directory ${entry.source} for plugin ${pluginId}`,
     )
     try {
-      await copyDir(sourceDir, cachePath)
+      await copyDir(sourceDir, cachePath, marketplaceDir)
     } catch (e: unknown) {
       // Only remap ENOENT from the top-level sourceDir itself — nested ENOENTs
       // from recursive copyDir (broken symlinks, raced deletes) should preserve
@@ -498,23 +488,25 @@ export async function installFromNpm(
 
   await getFsImplementation().mkdir(npmCachePath)
 
+  if (!NpmPackageNameSchema().safeParse(packageName).success) {
+    throw new Error(`Invalid npm package name: ${packageName}`)
+  }
   const packageSpec = options.version
     ? `${packageName}@${options.version}`
     : packageName
   const packagePath = join(npmCachePath, 'node_modules', packageName)
-  const needsInstall = !(await pathExists(packagePath))
 
-  if (needsInstall) {
-    logForDebugging(`Installing npm package ${packageSpec} to cache`)
-    const args = ['install', packageSpec, '--prefix', npmCachePath]
-    if (options.registry) {
-      args.push('--registry', options.registry)
-    }
-    const result = await execFileNoThrow('npm', args, { useCwd: false })
-
-    if (result.code !== 0) {
-      throw new Error(`Failed to install npm package: ${result.stderr}`)
-    }
+  // Always ask npm: an older copy may be cached from another version or registry
+  logForDebugging(`Installing npm package ${packageSpec} to cache`)
+  const args = ['install', '--prefix', npmCachePath]
+  if (options.registry) {
+    args.push('--registry', options.registry)
+  }
+  const result = await execFileNoThrow('npm', [...args, '--', packageSpec], {
+    useCwd: false,
+  })
+  if (result.code !== 0) {
+    throw new Error(`Failed to install npm package: ${result.stderr}`)
   }
 
   await copyDir(packagePath, targetPath)
@@ -557,7 +549,7 @@ export async function gitClone(
     args.push('--no-checkout')
   }
 
-  args.push(gitUrl, targetPath)
+  args.push('--', gitUrl, targetPath)
 
   const cloneStarted = performance.now()
   const cloneResult = await execFileNoThrow(gitExe(), args)
@@ -766,7 +758,7 @@ export async function installFromGitSubdir(
   if (ref) {
     cloneArgs.push('--branch', ref)
   }
-  cloneArgs.push(gitUrl, cloneDir)
+  cloneArgs.push('--', gitUrl, cloneDir)
 
   const cloneResult = await execFileNoThrow(gitExe(), cloneArgs)
   if (cloneResult.code !== 0) {
@@ -977,6 +969,10 @@ export async function cachePlugin(
           break
         case 'pip':
           throw new Error('Python package plugins are not yet supported')
+        case 'unsupported':
+          throw new Error(
+            `This version can't install plugins of type "${source.type}"`,
+          )
         default:
           throw new Error(`Unsupported plugin source type`)
       }
@@ -1097,20 +1093,12 @@ export async function cachePlugin(
     }
   }
 
-  const finalName = manifest.name.replace(/[^a-zA-Z0-9-_]/g, '-')
-  const finalPath = join(cachePath, finalName)
-
-  if (await pathExists(finalPath)) {
-    logForDebugging(`Removing old cached version at ${finalPath}`)
-    await rm(finalPath, { recursive: true, force: true })
-  }
-
-  await rename(tempPath, finalPath)
-
-  logForDebugging(`Successfully cached plugin ${manifest.name} to ${finalPath}`)
+  // Stays under its unique temporary name until the caller moves it. Naming it
+  // after the plugin would replace the cache of a marketplace called the same.
+  logForDebugging(`Successfully cached plugin ${manifest.name} to ${tempPath}`)
 
   return {
-    path: finalPath,
+    path: tempPath,
     manifest,
     ...(gitCommitSha && { gitCommitSha }),
   }
@@ -1295,7 +1283,7 @@ async function validatePluginPaths(
   const checks = await Promise.all(
     relPaths.map(async relPath => {
       const fullPath = join(pluginPath, relPath)
-      return { relPath, fullPath, exists: await pathExists(fullPath) }
+      return { relPath, fullPath, exists: await isPluginFile(pluginPath, fullPath) }
     }),
   )
   // Process results in original order to keep error/log ordering deterministic
@@ -1396,11 +1384,11 @@ export async function createPluginFromPath(
     skillsDirExists,
     outputStylesDirExists,
   ] = await Promise.all([
-    !manifest.commands ? pathExists(join(pluginPath, 'commands')) : false,
-    !manifest.agents ? pathExists(join(pluginPath, 'agents')) : false,
-    !manifest.skills ? pathExists(join(pluginPath, 'skills')) : false,
+    !manifest.commands ? isPluginFile(pluginPath, join(pluginPath, 'commands')) : false,
+    !manifest.agents ? isPluginFile(pluginPath, join(pluginPath, 'agents')) : false,
+    !manifest.skills ? isPluginFile(pluginPath, join(pluginPath, 'skills')) : false,
     !manifest.outputStyles
-      ? pathExists(join(pluginPath, 'output-styles'))
+      ? isPluginFile(pluginPath, join(pluginPath, 'output-styles'))
       : false,
   ])
 
@@ -1439,7 +1427,7 @@ export async function createPluginFromPath(
               metadata,
               kind: 'source' as const,
               fullPath,
-              exists: await pathExists(fullPath),
+              exists: await isPluginFile(pluginPath, fullPath),
             }
           }
           if (metadata.content) {
@@ -1504,7 +1492,7 @@ export async function createPluginFromPath(
             cmdPath,
             kind: 'path' as const,
             fullPath,
-            exists: await pathExists(fullPath),
+            exists: await isPluginFile(pluginPath, fullPath),
           }
         }),
       )
@@ -1635,7 +1623,7 @@ export async function createPluginFromPath(
 
   // Load from standard hooks/hooks.json if it exists
   const standardHooksPath = join(pluginPath, 'hooks', 'hooks.json')
-  if (await pathExists(standardHooksPath)) {
+  if (await isPluginFile(pluginPath, standardHooksPath)) {
     try {
       mergedHooks = await loadPluginHooks(standardHooksPath, manifest.name)
       // Track the normalized path to prevent duplicate loading
@@ -1677,7 +1665,7 @@ export async function createPluginFromPath(
       if (typeof hookSpec === 'string') {
         // Path to additional hooks file
         const hookFilePath = join(pluginPath, hookSpec)
-        if (!(await pathExists(hookFilePath))) {
+        if (!(await isPluginFile(pluginPath, hookFilePath))) {
           logForDebugging(
             `Hooks file ${hookSpec} specified in manifest but not found at ${hookFilePath} for ${manifest.name}`,
             { level: 'error' },
@@ -1912,12 +1900,7 @@ async function loadPluginsFromMarketplaces({
   plugins: LoadedPlugin[]
   errors: PluginError[]
 }> {
-  const settings = getSettings_DEPRECATED()
-  // Merge --add-dir plugins at lowest priority; standard settings win on conflict
-  const enabledPlugins = {
-    ...getAddDirEnabledPlugins(),
-    ...(settings.enabledPlugins || {}),
-  }
+  const enabledPlugins = getApprovedEnabledPlugins()
   const plugins: LoadedPlugin[] = []
   const errors: PluginError[] = []
 
@@ -2141,7 +2124,16 @@ async function loadPluginFromMarketplaceEntryCacheOnly(
       })
       return null
     }
-    pluginPath = join(marketplaceDir, entry.source)
+    try {
+      pluginPath = await resolveLocalPlugin(marketplaceDir, entry.source)
+    } catch (error) {
+      errorsOut.push({
+        type: 'generic-error',
+        source: pluginId,
+        error: errorMessage(error),
+      })
+      return null
+    }
     // finishLoadingPluginFromPath reads pluginPath — its error handling
     // surfaces ENOENT as a load failure, no need to pre-check here.
   } else {
@@ -2227,7 +2219,17 @@ async function loadPluginFromMarketplaceEntry(
     ).isDirectory()
       ? marketplaceInstallLocation
       : join(marketplaceInstallLocation, '..')
-    const sourcePluginPath = join(marketplaceDir, entry.source)
+    let sourcePluginPath: string
+    try {
+      sourcePluginPath = await resolveLocalPlugin(marketplaceDir, entry.source)
+    } catch (error) {
+      errorsOut.push({
+        type: 'generic-error',
+        source: pluginId,
+        error: errorMessage(error),
+      })
+      return null
+    }
 
     if (!(await pathExists(sourcePluginPath))) {
       const error = new Error(`Plugin path not found: ${sourcePluginPath}`)
@@ -2505,7 +2507,7 @@ async function finishLoadingPluginFromPath(
               metadata,
               skip: false as const,
               fullPath,
-              exists: await pathExists(fullPath),
+              exists: await isPluginFile(pluginPath, fullPath),
             }
           }),
         )
@@ -2555,7 +2557,7 @@ async function finishLoadingPluginFromPath(
               cmdPath,
               kind: 'path' as const,
               fullPath,
-              exists: await pathExists(fullPath),
+              exists: await isPluginFile(pluginPath, fullPath),
             }
           }),
         )
@@ -2633,7 +2635,7 @@ async function finishLoadingPluginFromPath(
       const checks = await Promise.all(
         skillPaths.map(async skillPath => {
           const fullPath = join(pluginPath, skillPath)
-          return { skillPath, fullPath, exists: await pathExists(fullPath) }
+          return { skillPath, fullPath, exists: await isPluginFile(pluginPath, fullPath) }
         }),
       )
       const validPaths: string[] = []
@@ -2756,7 +2758,7 @@ async function finishLoadingPluginFromPath(
               metadata,
               skip: false as const,
               fullPath,
-              exists: await pathExists(fullPath),
+              exists: await isPluginFile(pluginPath, fullPath),
             }
           }),
         )
@@ -2809,7 +2811,7 @@ async function finishLoadingPluginFromPath(
               cmdPath,
               kind: 'path' as const,
               fullPath,
-              exists: await pathExists(fullPath),
+              exists: await isPluginFile(pluginPath, fullPath),
             }
           }),
         )

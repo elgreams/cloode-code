@@ -20,6 +20,7 @@ import {
   validateUserConfig,
 } from './mcpbHandler.js'
 import { getPluginDataDir } from './pluginDirectories.js'
+import { isPluginFile } from './pluginPaths.js'
 import {
   getPluginStorageId,
   loadPluginOptions,
@@ -222,6 +223,9 @@ async function loadMcpServersFromFile(
 ): Promise<Record<string, McpServerConfig> | null> {
   const fs = getFsImplementation()
   const filePath = join(pluginPath, relativePath)
+  if (!(await isPluginFile(pluginPath, filePath))) {
+    return null
+  }
 
   let content: string
   try {

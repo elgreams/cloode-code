@@ -11,6 +11,12 @@
  * - Return result objects indicating success/failure with messages
  * - Can throw errors for unexpected failures
  */
+import {
+  approveProjectItems,
+  isProjectItemApproved,
+} from '../../utils/projectApprovals.js'
+import { resolveLocalPlugin } from '../../utils/plugins/pluginPaths.js'
+import { pluginItem } from '../../utils/plugins/projectPlugins.js'
 import { dirname, join } from 'path'
 import { getOriginalCwd } from '../../bootstrap/state.js'
 import { isBuiltinPluginId } from '../../plugins/builtinPlugins.js'
@@ -699,7 +705,12 @@ export async function setPluginEnabledOp(
     scope && !isOverride
       ? scopeSettingsValue === true
       : getPluginEditableScopes().has(pluginId)
-  if (enabled === isCurrentlyEnabled) {
+  // Turned on by the project's files, but the user hasn't agreed to it yet
+  const awaitsApproval =
+    enabled &&
+    resolvedScope !== 'user' &&
+    !isProjectItemApproved(pluginItem(pluginId))
+  if (enabled === isCurrentlyEnabled && !awaitsApproval) {
     return {
       success: false,
       message: `Plugin "${plugin}" is already ${enabled ? 'enabled' : 'disabled'}${scope ? ` at ${scope} scope` : ''}`,
@@ -731,6 +742,7 @@ export async function setPluginEnabledOp(
       message: `Failed to ${operation} plugin: ${error.message}`,
     }
   }
+  if (awaitsApproval) approveProjectItems([pluginItem(pluginId)])
 
   clearAllCaches()
 
@@ -960,7 +972,7 @@ async function performPluginUpdate({
     const marketplaceDir = marketplaceStats.isDirectory()
       ? marketplaceInstallLocation
       : dirname(marketplaceInstallLocation)
-    sourcePath = join(marketplaceDir, entry.source)
+    sourcePath = await resolveLocalPlugin(marketplaceDir, entry.source)
 
     // Verify sourcePath exists. This stat is required — neither downstream
     // op reliably surfaces ENOENT:

@@ -17,6 +17,7 @@ import { getCwd } from '../cwd.js'
 import { toError } from '../errors.js'
 import { getFsImplementation } from '../fsOperations.js'
 import { logError } from '../log.js'
+import { approveProjectItems } from '../projectApprovals.js'
 import {
   getSettingsForSource,
   updateSettingsForSource,
@@ -46,6 +47,7 @@ import {
   getVersionedZipCachePath,
 } from './pluginLoader.js'
 import { isPluginBlockedByPolicy } from './pluginPolicy.js'
+import { pluginItem } from './projectPlugins.js'
 import { calculatePluginVersion } from './pluginVersioning.js'
 import {
   isLocalPluginSource,
@@ -441,6 +443,10 @@ export async function installResolvedPlugin({
       reason: 'settings-write-failed',
       message: error.message,
     }
+  }
+
+  if (scope !== 'user') {
+    approveProjectItems(resolution.closure.map(pluginItem))
   }
 
   // ── Materialize: cache each closure member ──

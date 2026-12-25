@@ -32,6 +32,7 @@ import {
   substituteUserConfigInContent,
 } from './pluginOptionsStorage.js'
 import type { CommandMetadata, PluginManifest } from './schemas.js'
+import { isPluginFile } from './pluginPaths.js'
 import { walkPluginMarkdown } from './walkPluginMarkdown.js'
 
 // Similar to MarkdownFile but for plugin sources
@@ -699,9 +700,11 @@ async function loadSkillsFromDirectory(
   const directSkillPath = join(skillsPath, 'SKILL.md')
   let directSkillContent: string | null = null
   try {
-    directSkillContent = await fs.readFile(directSkillPath, {
-      encoding: 'utf-8',
-    })
+    if (await isPluginFile(pluginPath, directSkillPath)) {
+      directSkillContent = await fs.readFile(directSkillPath, {
+        encoding: 'utf-8',
+      })
+    }
   } catch (e: unknown) {
     if (!isENOENT(e)) {
       logForDebugging(`Failed to load skill from ${directSkillPath}: ${e}`, {
@@ -779,6 +782,9 @@ async function loadSkillsFromDirectory(
 
       const skillDirPath = join(skillsPath, entry.name)
       const skillFilePath = join(skillDirPath, 'SKILL.md')
+      if (!(await isPluginFile(pluginPath, skillFilePath))) {
+        return
+      }
 
       // Try to read SKILL.md directly; skip if it doesn't exist
       let content: string

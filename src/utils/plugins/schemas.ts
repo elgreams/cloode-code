@@ -834,7 +834,7 @@ const PluginManifestLspServerSchema = lazySchema(() =>
  * - "../../../etc/passwd"
  * - "package//name"
  */
-const NpmPackageNameSchema = lazySchema(() =>
+export const NpmPackageNameSchema = lazySchema(() =>
   z
     .string()
     .refine(
@@ -1240,6 +1240,22 @@ export function isLocalMarketplaceSource(
 }
 
 /**
+ * Source types added upstream after this fork. They can't be installed, but one
+ * such plugin must not make the whole marketplace unreadable. The entry is kept
+ * so that an installed plugin doesn't look removed from its marketplace.
+ */
+const KNOWN_SOURCES = ['npm', 'pip', 'url', 'github', 'git-subdir']
+const UnsupportedSourceSchema = lazySchema(() =>
+  z
+    .object({ source: z.string() })
+    .refine(({ source }) => !KNOWN_SOURCES.includes(source))
+    .transform(({ source }) => ({
+      source: 'unsupported' as const,
+      type: source,
+    })),
+)
+
+/**
  * Schema for individual plugin entries in a marketplace
  *
  * When strict=true (default): Plugin.json is required, marketplace fields supplement it
@@ -1263,7 +1279,9 @@ export const PluginMarketplaceEntrySchema = lazySchema(() =>
             'Plugin name cannot contain spaces. Use kebab-case (e.g., "my-plugin")',
         })
         .describe('Unique identifier matching the plugin name'),
-      source: PluginSourceSchema().describe('Where to fetch the plugin from'),
+      source: PluginSourceSchema()
+        .or(UnsupportedSourceSchema())
+        .describe('Where to fetch the plugin from'),
       category: z
         .string()
         .optional()
@@ -1649,7 +1667,9 @@ export type MarketplaceSource = z.infer<
   ReturnType<typeof MarketplaceSourceSchema>
 >
 export type PluginAuthor = z.infer<ReturnType<typeof PluginAuthorSchema>>
-export type PluginSource = z.infer<ReturnType<typeof PluginSourceSchema>>
+export type PluginSource =
+  | z.infer<ReturnType<typeof PluginSourceSchema>>
+  | z.infer<ReturnType<typeof UnsupportedSourceSchema>>
 export type PluginManifest = z.infer<ReturnType<typeof PluginManifestSchema>>
 export type PluginManifestChannel = NonNullable<
   PluginManifest['channels']

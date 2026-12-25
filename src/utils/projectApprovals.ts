@@ -12,7 +12,7 @@ import { getCurrentProjectConfig, saveCurrentProjectConfig } from './config.js'
  * later `git pull` that changes a command needs a new approval.
  */
 export type ProjectItem = {
-  kind: 'mcp' | 'agent' | 'skill' | 'schedule'
+  kind: 'mcp' | 'agent' | 'skill' | 'schedule' | 'plugin' | 'marketplace'
   name: string
   content: unknown
 }
@@ -107,6 +107,17 @@ export function describeProjectItem(item: ProjectItem): string[] {
   if (item.kind === 'schedule') {
     const [cron, prompt] = item.content as [string, string]
     return [revealHiddenCharacters(`${cron}: ${prompt}`)]
+  }
+  if (item.kind === 'plugin' || item.kind === 'marketplace') {
+    const source = item.content as Record<string, unknown> | null
+    const from = source?.repo ?? source?.url ?? source?.path
+    return [
+      revealHiddenCharacters(
+        source
+          ? `from ${from ?? JSON.stringify(source)}${source.ref ? ` (${source.ref})` : ''}`
+          : 'from a marketplace you already have',
+      ),
+    ]
   }
   const lines: string[] = []
   const visit = (value: unknown): void => {

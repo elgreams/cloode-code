@@ -18,6 +18,12 @@
  *                   └── marketplace.json
  */
 
+import { approveProjectItems } from '../projectApprovals.js'
+import {
+  getApprovedEnabledPlugins,
+  getApprovedMarketplaces,
+  marketplaceItem,
+} from './projectPlugins.js'
 import axios from 'axios'
 import { writeFile } from 'fs/promises'
 import isEqual from 'lodash-es/isEqual.js'
@@ -164,10 +170,7 @@ export function getDeclaredMarketplaces(): Record<string, DeclaredMarketplace> {
   // Only the official marketplace can be implicitly declared — it's the one
   // built-in source we know. Other marketplaces have no default source to inject.
   // Explicitly-disabled entries (value: false) don't count.
-  const enabledPlugins = {
-    ...getAddDirEnabledPlugins(),
-    ...(getInitialSettings().enabledPlugins ?? {}),
-  }
+  const enabledPlugins = getApprovedEnabledPlugins()
   for (const [pluginId, value] of Object.entries(enabledPlugins)) {
     if (
       value &&
@@ -181,14 +184,9 @@ export function getDeclaredMarketplaces(): Record<string, DeclaredMarketplace> {
     }
   }
 
-  // Lowest precedence: implicit < --add-dir < merged settings.
-  // An explicit extraKnownMarketplaces entry for claude-plugins-official
-  // in --add-dir or settings wins.
-  return {
-    ...implicit,
-    ...getAddDirExtraMarketplaces(),
-    ...(getInitialSettings().extraKnownMarketplaces ?? {}),
-  }
+  // Explicit declarations win over the implicit one, including for the
+  // official marketplace.
+  return { ...implicit, ...getApprovedMarketplaces() }
 }
 
 /**
@@ -235,6 +233,9 @@ export function saveMarketplaceToSettings(
   const current = { ...existing.extraKnownMarketplaces }
   current[name] = entry
   updateSettingsForSource(settingSource, { extraKnownMarketplaces: current })
+  if (settingSource !== 'userSettings') {
+    approveProjectItems([marketplaceItem(name, entry.source)])
+  }
 }
 
 /**
@@ -536,6 +537,11 @@ export async function gitPull(
     ? ['-c', 'credential.helper=']
     : []
 
+  // SECURITY: git would read this as an option, e.g. --upload-pack=<command>
+  if (ref?.startsWith('-')) {
+    return { code: 1, stderr: `Invalid git ref: ${ref}` }
+  }
+
   if (ref) {
     const fetchResult = await execFileNoThrowWithCwd(
       gitExe(),
@@ -829,7 +835,8 @@ export async function gitClone(
     args.push('--branch', ref)
   }
 
-  args.push(gitUrl, targetPath)
+  // `--` so that a URL can't be read as an option
+  args.push('--', gitUrl, targetPath)
 
   const timeoutMs = getPluginGitTimeoutMs()
   logForDebugging(

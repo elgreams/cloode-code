@@ -9,6 +9,7 @@ import { expandEnvVarsInString } from '../../services/mcp/envExpansion.js'
 import type { LoadedPlugin, PluginError } from '../../types/plugin.js'
 import { logForDebugging } from '../debug.js'
 import { isENOENT, toError } from '../errors.js'
+import { pathExists } from '../file.js'
 import { logError } from '../log.js'
 import { jsonParse } from '../slowOperations.js'
 import { getPluginDataDir } from './pluginDirectories.js'
@@ -19,6 +20,7 @@ import {
   substitutePluginVariables,
   substituteUserConfigVariables,
 } from './pluginOptionsStorage.js'
+import { isPluginFile } from './pluginPaths.js'
 import { LspServerConfigSchema } from './schemas.js'
 
 /**
@@ -142,7 +144,11 @@ async function loadLspServersFromManifest(
     if (typeof decl === 'string') {
       // Validate path to prevent directory traversal
       const validatedPath = validatePathWithinPlugin(pluginPath, decl)
-      if (!validatedPath) {
+      if (
+        !validatedPath ||
+        ((await pathExists(validatedPath)) &&
+          !(await isPluginFile(pluginPath, validatedPath)))
+      ) {
         const securityMsg = `Security: Path traversal attempt blocked in plugin ${pluginName}: ${decl}`
         logError(new Error(securityMsg))
         logForDebugging(securityMsg, { level: 'warn' })
