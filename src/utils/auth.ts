@@ -1445,7 +1445,7 @@ async function handleOAuth401ErrorImpl(
   }
 
   // Same token that failed - force refresh, bypassing local expiration check.
-  if (await checkAndRefreshOAuthTokenIfNeeded(0, true)) return true
+  if (await checkAndRefreshOAuthTokenIfNeeded(0, failedAccessToken)) return true
 
   // Force refresh failed — the live slot's refresh token is likely rotated or
   // revoked (e.g. another instance re-logged this account, or the disk slot
@@ -1508,38 +1508,47 @@ export async function getClaudeAIOAuthTokensAsync(): Promise<OAuthTokens | null>
 // In-flight promise for deduplicating concurrent calls
 let pendingRefreshCheck: Promise<boolean> | null = null
 
+/**
+ * @param rejectedAccessToken - Set when the server answered 401 for this token.
+ *   It is refreshed even if it hasn't expired by the local clock.
+ */
 export function checkAndRefreshOAuthTokenIfNeeded(
   retryCount = 0,
-  force = false,
+  rejectedAccessToken?: string,
 ): Promise<boolean> {
-  // Deduplicate concurrent non-retry, non-force calls
-  if (retryCount === 0 && !force) {
+  // Deduplicate concurrent non-retry, non-forced calls
+  if (retryCount === 0 && !rejectedAccessToken) {
     if (pendingRefreshCheck) {
       return pendingRefreshCheck
     }
 
-    const promise = checkAndRefreshOAuthTokenIfNeededImpl(retryCount, force)
+    const promise = checkAndRefreshOAuthTokenIfNeededImpl(retryCount, rejectedAccessToken)
     pendingRefreshCheck = promise.finally(() => {
       pendingRefreshCheck = null
     })
     return pendingRefreshCheck
   }
 
-  return checkAndRefreshOAuthTokenIfNeededImpl(retryCount, force)
+  return checkAndRefreshOAuthTokenIfNeededImpl(retryCount, rejectedAccessToken)
 }
 
 async function checkAndRefreshOAuthTokenIfNeededImpl(
   retryCount: number,
-  force: boolean,
+  rejectedAccessToken: string | undefined,
 ): Promise<boolean> {
   const MAX_RETRIES = 5
+  const needsRefresh = (t: OAuthTokens) =>
+    t.accessToken === rejectedAccessToken || isOAuthTokenExpired(t.expiresAt)
+  // After a 401, a different unexpired token means another process refreshed.
+  const replaced = (t: OAuthTokens | null) =>
+    !!rejectedAccessToken && !!t && !needsRefresh(t)
 
   await invalidateOAuthCacheIfDiskChanged()
 
   // First check if token is expired with cached value
-  // Skip this check if force=true (server already told us token is bad)
+  // Skip this check after a 401 (server already told us token is bad)
   const tokens = getClaudeAIOAuthTokens()
-  if (!force) {
+  if (!rejectedAccessToken) {
     if (!tokens?.refreshToken || !isOAuthTokenExpired(tokens.expiresAt)) {
       return false
     }
@@ -1560,9 +1569,9 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
   const freshTokens = await getClaudeAIOAuthTokensAsync()
   if (
     !freshTokens?.refreshToken ||
-    !isOAuthTokenExpired(freshTokens.expiresAt)
+    !needsRefresh(freshTokens)
   ) {
-    return false
+    return replaced(freshTokens)
   }
 
   // Tokens are still expired, try to acquire lock and refresh
@@ -1583,7 +1592,10 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
         })
         // Wait a bit before retrying
         await sleep(1000 + Math.random() * 1000)
-        return checkAndRefreshOAuthTokenIfNeededImpl(retryCount + 1, force)
+        return checkAndRefreshOAuthTokenIfNeededImpl(
+          retryCount + 1,
+          rejectedAccessToken,
+        )
       }
       logEvent('tengu_oauth_token_refresh_lock_retry_limit_reached', {
         maxRetries: MAX_RETRIES,
@@ -1605,10 +1617,10 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
     const lockedTokens = await getClaudeAIOAuthTokensAsync()
     if (
       !lockedTokens?.refreshToken ||
-      !isOAuthTokenExpired(lockedTokens.expiresAt)
+      !needsRefresh(lockedTokens)
     ) {
       logEvent('tengu_oauth_token_refresh_race_resolved', {})
-      return false
+      return replaced(lockedTokens)
     }
 
     logEvent('tengu_oauth_token_refresh_starting', {})
@@ -1664,7 +1676,7 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
     getClaudeAIOAuthTokens.cache?.clear?.()
     clearKeychainCache()
     const currentTokens = await getClaudeAIOAuthTokensAsync()
-    if (currentTokens && !isOAuthTokenExpired(currentTokens.expiresAt)) {
+    if (currentTokens && !needsRefresh(currentTokens)) {
       logEvent('tengu_oauth_token_refresh_race_recovered', {})
       return true
     }
