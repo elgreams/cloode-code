@@ -31,6 +31,7 @@ import {
   getOriginalCwd,
 } from '../../bootstrap/state.js'
 import { logForDebugging } from '../debug.js'
+import { isEnvTruthy } from '../envUtils.js'
 import { expandPath } from '../path.js'
 import { getPlatform, type Platform } from '../platform.js'
 import { settingsChangeDetector } from '../settings/changeDetector.js'
@@ -466,7 +467,12 @@ const checkDependencies = memoize((): SandboxDependencyCheck => {
   })
 })
 
+// `remote-control --sandbox`. Read at startup, before a project's settings can
+// change the environment.
+const SANDBOX_FORCED = isEnvTruthy(process.env.CLAUDE_CODE_FORCE_SANDBOX)
+
 function getSandboxEnabledSetting(): boolean {
+  if (SANDBOX_FORCED) return true
   try {
     const settings = getSettings_DEPRECATED()
     return settings?.sandbox?.enabled ?? false
@@ -487,6 +493,7 @@ function areUnsandboxedCommandsAllowed(): boolean {
 }
 
 function isSandboxRequired(): boolean {
+  if (SANDBOX_FORCED) return true
   const settings = getSettings_DEPRECATED()
   return (
     getSandboxEnabledSetting() &&

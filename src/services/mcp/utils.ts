@@ -12,6 +12,8 @@ import { getCwd } from '../../utils/cwd.js'
 import { getGlobalClaudeFile } from '../../utils/env.js'
 import {
   isProjectItemApproved,
+  isProjectItemDeclined,
+  trustsWholeFolder,
   type ProjectItem,
 } from '../../utils/projectApprovals.js'
 import { revealHiddenCharacters } from '../../utils/revealHiddenCharacters.js'
@@ -434,8 +436,9 @@ export function getProjectMcpServerStatus(
   // 2. For SDK, projectSettings is off by default - they must explicitly enable it
   // 3. For -p mode, the help text warns to only use in trusted directories
   if (
-    getIsNonInteractiveSession() &&
-    isSettingSourceEnabled('projectSettings')
+    trustsWholeFolder() &&
+    isSettingSourceEnabled('projectSettings') &&
+    !(item && isProjectItemDeclined(item))
   ) {
     return 'approved'
   }

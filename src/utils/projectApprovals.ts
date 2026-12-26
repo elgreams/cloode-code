@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { getIsNonInteractiveSession } from '../bootstrap/state.js'
+import { getIsNonInteractiveSession, getSessionSource } from '../bootstrap/state.js'
 import { revealHiddenCharacters } from './revealHiddenCharacters.js'
 import type { HooksSettings } from './settings/types.js'
 import { getCurrentProjectConfig, saveCurrentProjectConfig } from './config.js'
@@ -25,13 +25,20 @@ function approvalKey({ kind, name, content }: ProjectItem): string {
 }
 
 export function isProjectItemApproved(item: ProjectItem): boolean {
-  // -p and the SDK have no way to ask; they are documented as trusting the folder.
-  if (getIsNonInteractiveSession()) return true
-  return (
-    getCurrentProjectConfig().approvedProjectItems?.includes(
-      approvalKey(item),
-    ) ?? false
-  )
+  if (
+    getCurrentProjectConfig().approvedProjectItems?.includes(approvalKey(item))
+  ) {
+    return true
+  }
+  return trustsWholeFolder() && !isProjectItemDeclined(item)
+}
+
+/**
+ * -p and the SDK have no way to ask; they are documented as trusting the folder.
+ * Remote Control sessions also run with -p, but the user never chose that.
+ */
+export function trustsWholeFolder(): boolean {
+  return getIsNonInteractiveSession() && getSessionSource() !== 'remote-control'
 }
 
 export function approveProjectItems(items: ProjectItem[]): void {

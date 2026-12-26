@@ -270,6 +270,11 @@ export const getRemoteUrl = async (): Promise<string | null> => {
   return getCachedRemoteUrl()
 }
 
+/** Removes the login from https://user:token@host/repo. */
+export function withoutCredentials(url: string | null): string | null {
+  return url && url.replace(/^(https?:\/\/)[^/]*@/i, '$1')
+}
+
 /**
  * Normalizes a git remote URL to a canonical form for hashing.
  * Converts SSH and HTTPS URLs to the same format: host/owner/repo (lowercase, no .git)

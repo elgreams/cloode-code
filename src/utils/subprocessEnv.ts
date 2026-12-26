@@ -77,6 +77,7 @@ export function registerUpstreamProxyEnvFn(
 }
 
 export function subprocessEnv(): NodeJS.ProcessEnv {
+  const { CLAUDE_CODE_SESSION_ACCESS_TOKEN: _token, ...parentEnv } = process.env
   // CCR upstreamproxy: inject HTTPS_PROXY + CA bundle vars so curl/gh/python
   // in agent subprocesses route through the local relay. Returns {} when the
   // proxy is disabled or not registered (non-CCR), so this is a no-op outside
@@ -84,11 +85,9 @@ export function subprocessEnv(): NodeJS.ProcessEnv {
   const proxyEnv = _getUpstreamProxyEnv?.() ?? {}
 
   if (!isEnvTruthy(process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)) {
-    return Object.keys(proxyEnv).length > 0
-      ? { ...process.env, ...proxyEnv }
-      : process.env
+    return { ...parentEnv, ...proxyEnv }
   }
-  const env = { ...process.env, ...proxyEnv }
+  const env: NodeJS.ProcessEnv = { ...parentEnv, ...proxyEnv }
   for (const k of GHA_SUBPROCESS_SCRUB) {
     delete env[k]
     // GitHub Actions auto-creates INPUT_<NAME> for `with:` inputs, duplicating

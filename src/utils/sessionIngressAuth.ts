@@ -11,6 +11,8 @@ import { logForDebugging } from './debug.js'
 import { errorMessage } from './errors.js'
 import { getFsImplementation } from './fsOperations.js'
 
+let updatedToken: string | undefined
+
 /**
  * Read token via file descriptor, falling back to well-known file.
  * Uses global state to cache the result since file descriptors can only be read once.
@@ -99,6 +101,8 @@ function getTokenFromFileDescriptor(): string | null {
  *     that can't inherit the FD.
  */
 export function getSessionIngressAuthToken(): string | null {
+  if (updatedToken) return updatedToken
+
   // 1. Check environment variable
   const envToken = process.env.CLAUDE_CODE_SESSION_ACCESS_TOKEN
   if (envToken) {
@@ -131,10 +135,11 @@ export function getSessionIngressAuthHeaders(): Record<string, string> {
 }
 
 /**
- * Update the session ingress auth token in-process by setting the env var.
- * Used by the REPL bridge to inject a fresh token after reconnection
+ * Update the session ingress auth token in-process.
+ * SECURITY: not through process.env, which commands and MCP servers inherit.
+ * With Remote Control this can be the user's account token. Used by the REPL bridge to inject a fresh token after reconnection
  * without restarting the process.
  */
 export function updateSessionIngressAuthToken(token: string): void {
-  process.env.CLAUDE_CODE_SESSION_ACCESS_TOKEN = token
+  updatedToken = token
 }

@@ -1,5 +1,6 @@
 import type { Tool, ToolUseContext } from 'src/Tool.js'
 import z from 'zod/v4'
+import { getSessionSource } from '../../bootstrap/state.js'
 import { logForDebugging } from '../debug.js'
 import { lazySchema } from '../lazySchema.js'
 import type {
@@ -8,9 +9,10 @@ import type {
 } from './PermissionResult.js'
 import {
   applyPermissionUpdates,
+  filterRemotePermissionUpdates,
   persistPermissionUpdates,
 } from './PermissionUpdate.js'
-import { permissionUpdateSchema } from './PermissionUpdateSchema.js'
+import { type PermissionUpdate, permissionUpdateSchema } from './PermissionUpdateSchema.js'
 
 export const inputSchema = lazySchema(() =>
   z.object({
@@ -86,6 +88,7 @@ export function permissionPromptToolResultToPermissionDecision(
   tool: Tool,
   input: { [key: string]: unknown },
   toolUseContext: ToolUseContext,
+  suggestions?: PermissionUpdate[],
 ): PermissionDecision {
   const decisionReason: PermissionDecisionReason = {
     type: 'permissionPromptTool',
@@ -93,7 +96,14 @@ export function permissionPromptToolResultToPermissionDecision(
     toolResult: result,
   }
   if (result.behavior === 'allow') {
-    const updatedPermissions = result.updatedPermissions
+    const updatedPermissions =
+      result.updatedPermissions && getSessionSource() === 'remote-control'
+        ? filterRemotePermissionUpdates(
+            result.updatedPermissions,
+            suggestions,
+            toolUseContext.getAppState().toolPermissionContext,
+          )
+        : result.updatedPermissions
     if (updatedPermissions) {
       toolUseContext.setAppState(prev => ({
         ...prev,

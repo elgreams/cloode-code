@@ -90,12 +90,17 @@ export function cyclePermissionMode(
   teamContext?: { leadAgentId: string },
 ): { nextMode: PermissionMode; context: ToolPermissionContext } {
   const nextMode = getNextPermissionMode(toolPermissionContext, teamContext)
+  const context = transitionPermissionMode(
+    toolPermissionContext.mode,
+    nextMode,
+    toolPermissionContext,
+  )
+  // Shift+Tab can only reach plan through other modes, so passing through them
+  // doesn't mean the user gave up the bypass mode they launched with.
+  const passedThrough =
+    nextMode === 'plan' && context.prePlanMode !== 'auto'
   return {
     nextMode,
-    context: transitionPermissionMode(
-      toolPermissionContext.mode,
-      nextMode,
-      toolPermissionContext,
-    ),
+    context: passedThrough ? { ...context, prePlanMode: undefined } : context,
   }
 }

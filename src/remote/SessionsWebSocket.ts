@@ -128,6 +128,7 @@ export class SessionsWebSocket {
       this.ws = ws
 
       ws.addEventListener('open', () => {
+        if (this.ws !== ws) return
         logForDebugging(
           '[SessionsWebSocket] Connection opened, authenticated via headers',
         )
@@ -139,12 +140,14 @@ export class SessionsWebSocket {
       })
 
       ws.addEventListener('message', (event: MessageEvent) => {
+        if (this.ws !== ws) return
         const data =
           typeof event.data === 'string' ? event.data : String(event.data)
         this.handleMessage(data)
       })
 
       ws.addEventListener('error', () => {
+        if (this.ws !== ws) return
         const err = new Error('[SessionsWebSocket] WebSocket error')
         logError(err)
         this.callbacks.onError?.(err)
@@ -152,6 +155,7 @@ export class SessionsWebSocket {
 
       // eslint-disable-next-line eslint-plugin-n/no-unsupported-features/node-builtins
       ws.addEventListener('close', (event: CloseEvent) => {
+        if (this.ws !== ws) return
         logForDebugging(
           `[SessionsWebSocket] Closed: code=${event.code} reason=${event.reason}`,
         )
@@ -171,6 +175,7 @@ export class SessionsWebSocket {
       this.ws = ws
 
       ws.on('open', () => {
+        if (this.ws !== ws) return
         logForDebugging(
           '[SessionsWebSocket] Connection opened, authenticated via headers',
         )
@@ -183,15 +188,18 @@ export class SessionsWebSocket {
       })
 
       ws.on('message', (data: Buffer) => {
+        if (this.ws !== ws) return
         this.handleMessage(data.toString())
       })
 
       ws.on('error', (err: Error) => {
+        if (this.ws !== ws) return
         logError(new Error(`[SessionsWebSocket] Error: ${err.message}`))
         this.callbacks.onError?.(err)
       })
 
       ws.on('close', (code: number, reason: Buffer) => {
+        if (this.ws !== ws) return
         logForDebugging(
           `[SessionsWebSocket] Closed: code=${code} reason=${reason.toString()}`,
         )
@@ -271,9 +279,11 @@ export class SessionsWebSocket {
       return
     }
 
-    // Attempt reconnection if we were connected
+    // Attempt reconnection if we were connected, or a reconnect just failed
     if (
-      previousState === 'connected' &&
+      (previousState === 'connected' ||
+        this.reconnectAttempts > 0 ||
+        this.sessionNotFoundRetries > 0) &&
       this.reconnectAttempts < MAX_RECONNECT_ATTEMPTS
     ) {
       this.reconnectAttempts++

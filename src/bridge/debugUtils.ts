@@ -12,6 +12,7 @@ const SECRET_FIELD_NAMES = [
   'session_ingress_token',
   'environment_secret',
   'access_token',
+  'CLAUDE_CODE_SESSION_ACCESS_TOKEN',
   'secret',
   'token',
 ]

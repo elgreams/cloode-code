@@ -1,3 +1,4 @@
+import { isEqual } from 'lodash-es'
 import { posix } from 'path'
 import type { ToolPermissionContext } from '../../Tool.js'
 // Types extracted to src/types/permissions.ts to break import cycles
@@ -14,9 +15,11 @@ import {
 import { jsonStringify } from '../slowOperations.js'
 import { toPosixPath } from './filesystem.js'
 import type { PermissionRuleValue } from './PermissionRule.js'
-import type {
-  PermissionUpdate,
-  PermissionUpdateDestination,
+import { isBypassPermissionsModeDisabled } from './permissionSetup.js'
+import {
+  type PermissionUpdate,
+  type PermissionUpdateDestination,
+  permissionUpdateSchema,
 } from './PermissionUpdateSchema.js'
 import {
   permissionRuleValueFromString,
@@ -386,4 +389,36 @@ export function createReadRuleSuggestion(
     behavior: 'allow',
     destination,
   }
+}
+
+/**
+ * SECURITY: keeps only what a remote approval (claude.ai or the mobile app) may
+ * change: what the prompt offered, or this session's mode. Bypass mode follows
+ * the same rules as switching to it directly.
+ */
+export function filterRemotePermissionUpdates(
+  updates: unknown,
+  suggestions: PermissionUpdate[] | undefined,
+  { isBypassPermissionsModeAvailable }: ToolPermissionContext,
+): PermissionUpdate[] {
+  if (!Array.isArray(updates)) return []
+  return updates.flatMap(raw => {
+    const parsed = permissionUpdateSchema().safeParse(raw)
+    if (!parsed.success) return []
+    const update = parsed.data as PermissionUpdate
+    const ok =
+      update.type === 'setMode' && update.mode === 'bypassPermissions'
+        ? update.destination === 'session' &&
+          isBypassPermissionsModeAvailable &&
+          !isBypassPermissionsModeDisabled()
+        : (update.type === 'setMode' && update.destination === 'session') ||
+          !!suggestions?.some(s => isEqual(s, update))
+    if (!ok) {
+      logForDebugging(
+        `Ignored a remote permission update that wasn't offered: ${update.type}`,
+        { level: 'warn' },
+      )
+    }
+    return ok ? [update] : []
+  })
 }

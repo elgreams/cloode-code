@@ -571,7 +571,9 @@ export async function initBridgeCore(
   const capacitySignal = capacityWake.signal
   // Gates message writes during the initial flush to prevent ordering
   // races where new messages arrive at the server interleaved with history.
+  // Also holds messages while there is no transport. The hook won't re-send them.
   const flushGate = new FlushGate<Message>()
+  flushGate.start()
 
   // Latch for onUserMessage — flips true when the callback returns true
   // (policy says "done deriving"). If no callback, skip scanning entirely
@@ -646,9 +648,7 @@ export async function initBridgeCore(
     // Transport is gone — wake the poll loop out of its at-capacity
     // heartbeat sleep so it can fast-poll for re-dispatched work.
     wakePollLoop()
-    // Reset flush gate so writeMessages() hits the !transport guard
-    // instead of silently queuing into a dead buffer.
-    flushGate.drop()
+    flushGate.start()
 
     // Release the current work item (force=false — we may want the session
     // back). Best-effort: the env is probably gone, so this likely 404s.
@@ -905,18 +905,7 @@ export async function initBridgeCore(
     // heartbeat sleep so it's fast-polling by the time the reconnect
     // below completes and the server re-queues work.
     wakePollLoop()
-    // Reset flush state so writeMessages() hits the !transport guard
-    // (with a warning log) instead of silently queuing into a buffer
-    // that will never be drained. Unlike onWorkReceived (which
-    // preserves pending messages for the new transport), onClose is
-    // a permanent close — no new transport will drain these.
-    const dropped = flushGate.drop()
-    if (dropped > 0) {
-      logForDebugging(
-        `[bridge:repl] Dropping ${dropped} pending message(s) on transport close (code=${closeCode})`,
-        { level: 'warn' },
-      )
-    }
+    flushGate.start()
 
     if (closeCode === 1000) {
       // Clean close — session ended normally. Tear down the bridge.
@@ -1047,7 +1036,7 @@ export async function initBridgeCore(
         transport.close()
         transport = null
       }
-      flushGate.drop()
+      flushGate.start()
       // force=false → server re-queues. Likely already expired, but
       // idempotent and makes re-dispatch immediate if not.
       if (currentWorkId) {
@@ -1185,7 +1174,7 @@ export async function initBridgeCore(
       // Preserve pending messages so they're drained after the new
       // transport's flush completes (the hook has already advanced its
       // lastWrittenIndex and won't re-send them).
-      flushGate.deactivate()
+      flushGate.start()
 
       // Closure adapter over the shared handleServerControlRequest —
       // captures transport/currentSessionId so the transport.setOnData
@@ -1240,8 +1229,7 @@ export async function initBridgeCore(
           // the session as active until history is persisted.
           if (
             !initialFlushDone &&
-            initialMessages &&
-            initialMessages.length > 0
+            (initialMessages?.length || flushGate.pendingCount > 0)
           ) {
             initialFlushDone = true
 
@@ -1250,7 +1238,7 @@ export async function initBridgeCore(
             // slow session-ingress persistence (each event is a threadstore write)
             // plus elevated Firestore pressure. A 0 or negative cap disables it.
             const historyCap = initialHistoryCap
-            const eligibleMessages = initialMessages.filter(
+            const eligibleMessages = (initialMessages ?? []).filter(
               m =>
                 isEligibleBridgeMessage(m) &&
                 !previouslyFlushedUUIDs?.has(m.uuid),
@@ -1361,10 +1349,11 @@ export async function initBridgeCore(
         // stays inactive.
         if (
           !initialFlushDone &&
-          initialMessages &&
-          initialMessages.length > 0
+          (initialMessages?.length || flushGate.pendingCount > 0)
         ) {
           flushGate.start()
+        } else {
+          flushGate.deactivate()
         }
 
         newTransport.connect()

@@ -146,7 +146,7 @@ async function appendAsync(
   if (needMkdir) {
     await mkdir(dir, { recursive: true }).catch(() => {})
   }
-  await appendFile(path, content)
+  await appendFile(path, content, { mode: 0o600 })
   void updateLatestDebugLogSymlink()
 }
 
@@ -172,7 +172,7 @@ function getDebugWriter(): BufferedWriter {
               // Directory already exists
             }
           }
-          getFsImplementation().appendFileSync(path, content)
+          getFsImplementation().appendFileSync(path, content, { mode: 0o600 })
           void updateLatestDebugLogSymlink()
           return
         }

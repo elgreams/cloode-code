@@ -7,6 +7,7 @@ import {
 } from '../constants/figures.js'
 import { stringWidth } from '../ink/stringWidth.js'
 import { logForDebugging } from '../utils/debug.js'
+import { revealHiddenCharacters } from '../utils/revealHiddenCharacters.js'
 import {
   buildActiveFooterText,
   buildBridgeConnectUrl,
@@ -38,6 +39,10 @@ async function generateQr(url: string): Promise<string[]> {
   const qr = await qrToString(url, QR_OPTIONS)
   return qr.split('\n').filter((line: string) => line.length > 0)
 }
+
+// Titles, prompts and commands can hold terminal escape sequences
+const displayText = (text: string, width: number) =>
+  truncatePrompt(revealHiddenCharacters(text).replace(/\s+/g, ' '), width)
 
 export function createBridgeLogger(options: {
   verbose: boolean
@@ -239,13 +244,13 @@ export function createBridgeLogger(options: {
       )
       for (const [, info] of sessionDisplayInfo) {
         const titleText = info.title
-          ? truncatePrompt(info.title, 35)
+          ? displayText(info.title, 35)
           : chalk.dim('Attached')
         const titleLinked = wrapWithOsc8Link(titleText, info.url)
         const act = info.activity
         const showAct = act && act.type !== 'result' && act.type !== 'error'
         const actText = showAct
-          ? chalk.dim(` ${truncatePrompt(act.summary, 40)}`)
+          ? chalk.dim(` ${displayText(act.summary, 40)}`)
           : ''
         writeStatus(`    ${titleLinked}${actText}
 `)
@@ -270,7 +275,7 @@ export function createBridgeLogger(options: {
       lastToolSummary &&
       Date.now() - lastToolTime < TOOL_DISPLAY_EXPIRY_MS
     ) {
-      writeStatus(`  ${chalk.dim(truncatePrompt(lastToolSummary, 60))}\n`)
+      writeStatus(`  ${chalk.dim(displayText(lastToolSummary, 60))}\n`)
     }
 
     // Blank line separator before footer
@@ -321,7 +326,7 @@ export function createBridgeLogger(options: {
 
     logSessionStart(sessionId: string, prompt: string): void {
       if (verbose) {
-        const short = truncatePrompt(prompt, 80)
+        const short = displayText(prompt, 80)
         printLog(
           chalk.dim(`[${timestamp()}]`) +
             ` Session started: ${chalk.white(`"${short}"`)} (${chalk.dim(sessionId)})\n`,
@@ -511,7 +516,7 @@ export function createBridgeLogger(options: {
       if (sessionMax === 1) {
         // Single-session: show title in the main status line too.
         currentState = 'titled'
-        currentStateText = truncatePrompt(title, 40)
+        currentStateText = displayText(title, 40)
       }
       renderStatusLine()
     },

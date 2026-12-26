@@ -19,7 +19,11 @@ import { errorMessage } from '../utils/errors.js'
 import { truncateToWidth } from '../utils/format.js'
 import { logError } from '../utils/log.js'
 import { sleep } from '../utils/sleep.js'
-import { createAgentWorktree, removeAgentWorktree } from '../utils/worktree.js'
+import {
+  countWorktreeChanges,
+  createAgentWorktree,
+  removeAgentWorktree,
+} from '../utils/worktree.js'
 import {
   BridgeFatalError,
   createBridgeApiClient,
@@ -537,12 +541,7 @@ export async function runBridgeLoop(
       if (wt) {
         sessionWorktrees.delete(sessionId)
         trackCleanup(
-          removeAgentWorktree(
-            wt.worktreePath,
-            wt.worktreeBranch,
-            wt.gitRoot,
-            wt.hookBased,
-          ).catch((err: unknown) =>
+          removeSessionWorktree(wt, logger).catch((err: unknown) =>
             logger.logVerbose(
               `Failed to remove worktree ${wt.worktreePath}: ${errorMessage(err)}`,
             ),
@@ -1068,12 +1067,7 @@ export async function runBridgeLoop(
             if (wt) {
               sessionWorktrees.delete(sessionId)
               trackCleanup(
-                removeAgentWorktree(
-                  wt.worktreePath,
-                  wt.worktreeBranch,
-                  wt.gitRoot,
-                  wt.hookBased,
-                ).catch((err: unknown) =>
+                removeSessionWorktree(wt, logger).catch((err: unknown) =>
                   logger.logVerbose(
                     `Failed to remove worktree ${wt.worktreePath}: ${errorMessage(err)}`,
                   ),
@@ -1481,12 +1475,7 @@ export async function runBridgeLoop(
       )
       await Promise.allSettled(
         remainingWorktrees.map(wt =>
-          removeAgentWorktree(
-            wt.worktreePath,
-            wt.worktreeBranch,
-            wt.gitRoot,
-            wt.hookBased,
-          ),
+          removeSessionWorktree(wt, logger),
         ),
       )
     }
@@ -1675,6 +1664,31 @@ async function stopWorkWithRetry(
   }
 }
 
+/** Removes a finished session's worktree, unless that would lose work. */
+export async function removeSessionWorktree(
+  wt: {
+    worktreePath: string
+    worktreeBranch?: string
+    gitRoot?: string
+    hookBased?: boolean
+  },
+  logger: Pick<BridgeLogger, 'logStatus'>,
+): Promise<void> {
+  if (!wt.hookBased) {
+    const changes = await countWorktreeChanges(wt)
+    if (!changes || changes.changedFiles > 0 || changes.commits > 0) {
+      logger.logStatus(`Kept a worktree with unsaved work: ${wt.worktreePath}`)
+      return
+    }
+  }
+  await removeAgentWorktree(
+    wt.worktreePath,
+    wt.worktreeBranch,
+    wt.gitRoot,
+    wt.hookBased,
+  )
+}
+
 function onSessionTimeout(
   sessionId: string,
   timeoutMs: number,
@@ -1694,6 +1708,8 @@ function onSessionTimeout(
   )
   timedOutSessions.add(sessionId)
   handle.kill()
+  // No effect if it has exited by then
+  setTimeout(() => handle.forceKill(), 10_000).unref()
 }
 
 export type ParsedArgs = {
@@ -1850,6 +1866,10 @@ export function parseArgs(args: string[]): ParsedArgs {
   }
   if (sessionId && continueSession) {
     return makeError(`--session-id and --continue cannot be used together.`)
+  }
+
+  if (sessionTimeoutMs !== undefined && !(sessionTimeoutMs > 0)) {
+    return makeError('--session-timeout must be a positive number of seconds.')
   }
 
   return {
@@ -2128,14 +2148,14 @@ export async function bridgeMain(args: string[]): Promise<void> {
       rl.question('Enable Remote Control? (y/n) ', resolve)
     })
     rl.close()
-    saveGlobalConfig(current => {
-      if (current.remoteDialogSeen) return current
-      return { ...current, remoteDialogSeen: true }
-    })
     if (answer.toLowerCase() !== 'y' && answer.toLowerCase() !== 'yes') {
       // eslint-disable-next-line custom-rules/no-process-exit
       process.exit(0)
     }
+    saveGlobalConfig(current => {
+      if (current.remoteDialogSeen) return current
+      return { ...current, remoteDialogSeen: true }
+    })
   }
 
   // --continue: resolve the most recent session from the crash-recovery
@@ -2203,7 +2223,7 @@ export async function bridgeMain(args: string[]): Promise<void> {
       ? process.env.CLAUDE_BRIDGE_SESSION_INGRESS_URL
       : baseUrl
 
-  const { getBranch, getRemoteUrl, findGitRoot } = await import(
+  const { getBranch, getRemoteUrl, findGitRoot, withoutCredentials } = await import(
     '../utils/git.js'
   )
 
@@ -2338,7 +2358,7 @@ export async function bridgeMain(args: string[]): Promise<void> {
   }
 
   const branch = await getBranch()
-  const gitRepoUrl = await getRemoteUrl()
+  const gitRepoUrl = withoutCredentials(await getRemoteUrl())
   const machineName = hostname()
   const bridgeId = randomUUID()
 
@@ -2856,7 +2876,7 @@ export async function runBridgeHeadless(
       ? process.env.CLAUDE_BRIDGE_SESSION_INGRESS_URL
       : baseUrl
 
-  const { getBranch, getRemoteUrl, findGitRoot } = await import(
+  const { getBranch, getRemoteUrl, findGitRoot, withoutCredentials } = await import(
     '../utils/git.js'
   )
   const { hasWorktreeCreateHook } = await import('../utils/hooks.js')
@@ -2872,7 +2892,7 @@ export async function runBridgeHeadless(
   }
 
   const branch = await getBranch()
-  const gitRepoUrl = await getRemoteUrl()
+  const gitRepoUrl = withoutCredentials(await getRemoteUrl())
   const machineName = hostname()
   const bridgeId = randomUUID()
 

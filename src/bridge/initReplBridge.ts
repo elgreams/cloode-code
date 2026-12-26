@@ -34,7 +34,7 @@ import { getGlobalConfig, saveGlobalConfig } from '../utils/config.js'
 import { logForDebugging } from '../utils/debug.js'
 import { stripDisplayTagsAllowEmpty } from '../utils/displayTags.js'
 import { errorMessage } from '../utils/errors.js'
-import { getBranch, getRemoteUrl } from '../utils/git.js'
+import { getBranch, getRemoteUrl, withoutCredentials } from '../utils/git.js'
 import { toSDKMessages } from '../utils/messages/mappers.js'
 import {
   getContentText,
@@ -453,6 +453,16 @@ export async function initReplBridge(
 
   // ── v1 path: env-based (register/poll/ack/heartbeat) ──────────────────
 
+  // SECURITY: v1 always accepts prompts and control from claude.ai
+  if (outboundOnly) {
+    logBridgeSkip(
+      'outbound_only_unsupported',
+      '[bridge:repl] Skipping: mirror mode needs the env-less bridge',
+    )
+    onStateChange?.('failed', "mirroring isn't available for this account")
+    return null
+  }
+
   const versionError = checkBridgeMinVersion()
   if (versionError) {
     logBridgeSkip('version_too_old', `[bridge:repl] Skipping: ${versionError}`)
@@ -463,7 +473,7 @@ export async function initReplBridge(
   // Gather git context — this is the bootstrap-read boundary.
   // Everything from here down is passed explicitly to bridgeCore.
   const branch = await getBranch()
-  const gitRepoUrl = await getRemoteUrl()
+  const gitRepoUrl = withoutCredentials(await getRemoteUrl())
   const sessionIngressUrl =
     process.env.USER_TYPE === 'ant' &&
     process.env.CLAUDE_BRIDGE_SESSION_INGRESS_URL

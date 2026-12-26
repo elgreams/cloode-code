@@ -41,6 +41,7 @@ import { z } from 'zod/v4'
 import { notifyCommandLifecycle } from '../utils/commandLifecycle.js'
 import { normalizeControlMessageKeys } from '../utils/controlMessageCompat.js'
 import { executePermissionRequestHooks } from '../utils/hooks.js'
+import { updateSessionIngressAuthToken } from '../utils/sessionIngressAuth.js'
 import {
   applyPermissionUpdates,
   persistPermissionUpdates,
@@ -352,7 +353,11 @@ export class StructuredIO {
         // by the REPL process itself, not just child Bash commands.
         const keys = Object.keys(message.variables)
         for (const [key, value] of Object.entries(message.variables)) {
-          process.env[key] = value
+          if (key === 'CLAUDE_CODE_SESSION_ACCESS_TOKEN') {
+            updateSessionIngressAuthToken(value)
+          } else {
+            process.env[key] = value
+          }
         }
         logForDebugging(
           `[structuredIO] applied update_environment_variables: ${keys.join(', ')}`,
@@ -625,6 +630,7 @@ export class StructuredIO {
             tool,
             input,
             toolUseContext,
+            mainPermissionResult.suggestions,
           )
         }
 
@@ -635,6 +641,7 @@ export class StructuredIO {
           tool,
           input,
           toolUseContext,
+          mainPermissionResult.suggestions,
         )
       } catch (error) {
         return permissionPromptToolResultToPermissionDecision(

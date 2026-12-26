@@ -636,6 +636,8 @@ export function transitionPermissionMode(
       setNeedsAutoModeExitAttachment(true)
       context = restoreDangerousPermissions(context)
     }
+  } else if (toMode === 'plan') {
+    return prepareContextForPlanMode(context)
   }
 
   // Only spread if there's something to clear (preserves ref equality)

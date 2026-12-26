@@ -26,6 +26,7 @@ import {
 } from '../../../utils/classifierApprovals.js'
 import { errorMessage } from '../../../utils/errors.js'
 import type { PermissionDecision } from '../../../utils/permissions/PermissionResult.js'
+import { filterRemotePermissionUpdates } from '../../../utils/permissions/PermissionUpdate.js'
 import type { PermissionUpdate } from '../../../utils/permissions/PermissionUpdateSchema.js'
 import { hasPermissionsToUseTool } from '../../../utils/permissions/permissions.js'
 import type { PermissionContext } from '../PermissionContext.js'
@@ -264,20 +265,27 @@ function handleInteractivePermission(
         channelUnsubscribe?.()
 
         if (response.behavior === 'allow') {
-          if (response.updatedPermissions?.length) {
-            void ctx.persistPermissions(response.updatedPermissions)
-          }
+          const updates = filterRemotePermissionUpdates(
+            response.updatedPermissions,
+            result.suggestions,
+            ctx.toolUseContext.getAppState().toolPermissionContext,
+          )
+          void ctx.persistPermissions(updates)
           ctx.logDecision(
             {
               decision: 'accept',
               source: {
                 type: 'user',
-                permanent: !!response.updatedPermissions?.length,
+                permanent: updates.length > 0,
               },
             },
             { permissionPromptStartTimeMs },
           )
-          resolveOnce(ctx.buildAllow(response.updatedInput ?? displayInput))
+          // The mobile app sends {} when it doesn't have the original input
+          const hasInput = Object.keys(response.updatedInput ?? {}).length > 0
+          resolveOnce(
+            ctx.buildAllow(hasInput ? response.updatedInput! : displayInput),
+          )
         } else {
           ctx.logDecision(
             {
