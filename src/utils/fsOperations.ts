@@ -379,7 +379,27 @@ export function getPathsForPermissionCheck(inputPath: string): string[] {
     pathSet.add(resolvedPath)
   }
 
+  // Rules use long names, so also check what a Windows short name (PROGRA~1)
+  // stands for. Only the native realpath expands those.
+  if (process.platform === 'win32') {
+    for (const p of [...pathSet]) {
+      if (/~\d/.test(p) && !isUncPath(p)) pathSet.add(expandShortNames(p))
+    }
+  }
+
   return Array.from(pathSet)
+}
+
+function expandShortNames(path: string): string {
+  try {
+    return fs.realpathSync.native(path)
+  } catch {
+    // Not created yet: expand the folder it would go in
+    const parent = nodePath.dirname(path)
+    return parent === path
+      ? path
+      : nodePath.join(expandShortNames(parent), nodePath.basename(path))
+  }
 }
 
 export const NodeFsOperations: FsOperations = {

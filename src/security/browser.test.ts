@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -17,7 +17,10 @@ test.skipIf(process.platform !== 'win32')('controls Chrome on Windows without an
   process.env.CLAUDE_BROWSER_EXTRA_ARGS = '--headless=new'
   const { launchChrome, getBrowserProfileDir } = await import('../utils/browserMcp/chrome.js')
   const { CdpClient } = await import('../utils/browserMcp/cdp.js')
+  const log = spyOn(await import('../utils/debug.js'), 'logForDebugging')
   const { proc, pipe, browserWSEndpoint } = await launchChrome()
+  if (browserWSEndpoint) console.error(log.mock.calls.map(c => c[0]).join('\n'))
+  log.mockRestore()
   const client = new CdpClient()
   try {
     expect(browserWSEndpoint).toBeUndefined()

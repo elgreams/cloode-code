@@ -334,7 +334,15 @@ async function launchOnWindowsWithPipe(
 ): Promise<{ proc: ChildProcess; chromePid: number }> {
   const proc = spawn(
     'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PIPE_HELPER],
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      // Otherwise PowerShell reads our stdin itself and Chrome never sees it
+      '-InputFormat',
+      'None',
+      '-Command',
+      WINDOWS_PIPE_HELPER,
+    ],
     {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,

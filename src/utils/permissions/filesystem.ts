@@ -1161,40 +1161,10 @@ export function checkReadPermissionForTool(
   // 6× = 30 syscalls per Read permission check).
   const pathsToCheck = getPathsForPermissionCheck(path)
 
-  // 1. Defense-in-depth: Block UNC paths early (before other checks)
-  // This catches paths starting with \\ or // that could access network resources
-  // This may catch some UNC patterns not detected by containsVulnerableUncPath
-  for (const pathToCheck of pathsToCheck) {
-    if (isUncPath(pathToCheck)) {
-      return {
-        behavior: 'ask',
-        message: `Claude requested permissions to read from ${path}, which appears to be a UNC path that could access network resources.`,
-        decisionReason: {
-          type: 'other',
-          reason: 'UNC path detected (defense-in-depth check)',
-        },
-      }
-    }
-  }
-
-  // 2. Check for suspicious Windows path patterns (defense in depth)
-  for (const pathToCheck of pathsToCheck) {
-    if (hasSuspiciousWindowsPathPattern(pathToCheck)) {
-      return {
-        behavior: 'ask',
-        message: `Claude requested permissions to read from ${path}, which contains a suspicious Windows path pattern that requires manual approval.`,
-        decisionReason: {
-          type: 'other',
-          reason:
-            'Path contains suspicious Windows-specific patterns (alternate data streams, short names, long path prefixes, or three or more consecutive dots) that require manual verification',
-        },
-      }
-    }
-  }
-
-  // 3. Check for READ-SPECIFIC deny rules first - check both the original path and resolved symlink path
+  // 1. Check for READ-SPECIFIC deny rules first - check both the original path and resolved symlink path
   // SECURITY: This must come before any allow checks (including "edit access implies read access")
-  // to prevent bypassing explicit read deny rules
+  // to prevent bypassing explicit read deny rules, and before the UNC and
+  // suspicious-path asks below, which bypass mode turns into an allow
   for (const pathToCheck of pathsToCheck) {
     const denyRule = matchingRuleForInput(
       pathToCheck,
@@ -1214,7 +1184,7 @@ export function checkReadPermissionForTool(
     }
   }
 
-  // 4. Check for READ-SPECIFIC ask rules - check both the original path and resolved symlink path
+  // 2. Check for READ-SPECIFIC ask rules - check both the original path and resolved symlink path
   // SECURITY: This must come before implicit allow checks to ensure explicit ask rules are honored
   for (const pathToCheck of pathsToCheck) {
     const askRule = matchingRuleForInput(
@@ -1230,6 +1200,37 @@ export function checkReadPermissionForTool(
         decisionReason: {
           type: 'rule',
           rule: askRule,
+        },
+      }
+    }
+  }
+
+  // 3. Defense-in-depth: Block UNC paths before any allow check
+  // This catches paths starting with \\ or // that could access network resources
+  // This may catch some UNC patterns not detected by containsVulnerableUncPath
+  for (const pathToCheck of pathsToCheck) {
+    if (isUncPath(pathToCheck)) {
+      return {
+        behavior: 'ask',
+        message: `Claude requested permissions to read from ${path}, which appears to be a UNC path that could access network resources.`,
+        decisionReason: {
+          type: 'other',
+          reason: 'UNC path detected (defense-in-depth check)',
+        },
+      }
+    }
+  }
+
+  // 4. Check for suspicious Windows path patterns (defense in depth)
+  for (const pathToCheck of pathsToCheck) {
+    if (hasSuspiciousWindowsPathPattern(pathToCheck)) {
+      return {
+        behavior: 'ask',
+        message: `Claude requested permissions to read from ${path}, which contains a suspicious Windows path pattern that requires manual approval.`,
+        decisionReason: {
+          type: 'other',
+          reason:
+            'Path contains suspicious Windows-specific patterns (alternate data streams, short names, long path prefixes, or three or more consecutive dots) that require manual verification',
         },
       }
     }

@@ -4,7 +4,8 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { getEmptyToolPermissionContext, type ToolPermissionContext } from '../Tool.js'
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'cloode-rules-')))
+// .native also expands Windows short names (RUNNER~1), which always ask
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'cloode-rules-')))
 const repo = join(root, 'repo')
 let state: typeof import('../bootstrap/state.js')
 let restore = () => {}
@@ -151,4 +152,21 @@ test('every part of a command must be excluded to leave the sandbox', async () =
     ;(SandboxManager as any).isSandboxingEnabled = isEnabled
     resetSettingsCache()
   }
+})
+
+test('read rules also cover unusual paths', async () => {
+  const file_path = join(repo, 'SHORT~1', 'secret')
+  mkdirSync(join(repo, 'SHORT~1'))
+  writeFileSync(file_path, 'x')
+  expect(await decide('Read', { file_path }, deny('Read(SHORT~1/**)'))).toBe('deny')
+  expect(await decide('Read', { file_path }, deny('Read(secret)'))).toBe('deny')
+  expect(await decide('Read', { file_path }, ask('Read(SHORT~1/**)'))).toBe('ask')
+  expect(await decide('Read', { file_path }, deny('Read(other/**)'))).toBe('allow')
+})
+
+// GitHub's Windows temp folder is given as C:\Users\RUNNER~1\...
+test.skipIf(process.platform !== 'win32')('Windows short names are checked as long names too', async () => {
+  const { getPathsForPermissionCheck } = await import('../utils/fsOperations.js')
+  expect(getPathsForPermissionCheck(tmpdir())).toContain(realpathSync.native(tmpdir()))
+  expect(getPathsForPermissionCheck(join(tmpdir(), 'no', 'file'))).toContain(join(realpathSync.native(tmpdir()), 'no', 'file'))
 })
