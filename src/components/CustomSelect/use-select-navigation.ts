@@ -365,6 +365,11 @@ export type SelectNavigation<T> = {
   focusedValue: T | undefined
 
   /**
+   * Like focusedValue, but up to date even before the next render.
+   */
+  getFocusedValue: () => T | undefined
+
+  /**
    * 1-based index of the focused option in the full list.
    * Returns 0 if no option is focused.
    */
@@ -509,7 +514,7 @@ export function useSelectNavigation<T>({
   onFocus,
   focusValue,
 }: UseSelectNavigationProps<T>): SelectNavigation<T> {
-  const [state, dispatch] = useReducer(
+  const [state, queueAction] = useReducer(
     reducer<T>,
     {
       visibleOptionCount,
@@ -518,6 +523,19 @@ export function useSelectNavigation<T>({
     } as Parameters<typeof createDefaultState<T>>[0],
     createDefaultState<T>,
   )
+
+  // Keys can arrive faster than React renders, so handlers read the focus here
+  const latest = useRef(state)
+  latest.current = state
+  const dispatch = useCallback((action: Parameters<typeof queueAction>[0]) => {
+    latest.current = reducer<T>(latest.current, action)
+    queueAction(action)
+  }, [])
+  const getFocusedValue = useCallback(() => {
+    const value = latest.current.focusedValue
+    if (value === undefined) return undefined
+    return options.some(opt => opt.value === value) ? value : options[0]?.value
+  }, [options])
 
   // Store onFocus in a ref to avoid re-running useEffect when callback changes
   const onFocusRef = useRef(onFocus)
@@ -638,6 +656,7 @@ export function useSelectNavigation<T>({
 
   return {
     focusedValue: validatedFocusedValue,
+    getFocusedValue,
     focusedIndex,
     visibleFromIndex: state.visibleFromIndex,
     visibleToIndex: state.visibleToIndex,

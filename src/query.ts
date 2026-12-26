@@ -1263,10 +1263,14 @@ ${internalContinuationInstruction}`,
         if (maxOutputTokensRecoveryCount < MAX_OUTPUT_TOKENS_RECOVERY_LIMIT) {
           const recoveryMessage = createUserMessage({
             content:
-              `Output token limit hit. Resume directly — no apology, no recap of what you were doing. ` +
+              `Your last reply was cut off by the output limit or a dropped connection. Resume directly — no apology, no recap of what you were doing. ` +
               `Pick up mid-thought if that is where the cut happened. Break remaining work into smaller pieces.`,
             isMeta: true,
           })
+
+          // Lets textBeforeCutOff() join the parts again
+          const cutOff = assistantMessages.findLast(m => !m.isApiErrorMessage)
+          if (cutOff) cutOff.continuesInNext = true
 
           const next: State = {
             messages: [

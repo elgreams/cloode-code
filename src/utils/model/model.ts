@@ -285,6 +285,11 @@ export function getDefaultMainLoopModel(): ModelName {
  * 'us.anthropic.claude-opus-4-6-v1:0'). Does not touch settings, so safe at
  * module top-level (see MODEL_COSTS in modelCost.ts).
  */
+/** Claude 5 and later, e.g. Sonnet 5.6. They share 1M context and adaptive thinking. */
+export function isClaude5OrLater(model: string): boolean {
+  return /claude-[a-z]+-(?:[5-9]|\d\d)(?!\d)/.test(model.toLowerCase())
+}
+
 export function firstPartyNameToCanonical(name: ModelName): ModelShortName {
   // Cheap-path: every matcher below keys on the substrings 'claude' / 'gpt'. An
   // id containing neither can never match any branch, so it is already its own
@@ -310,7 +315,7 @@ export function firstPartyNameToCanonical(name: ModelName): ModelShortName {
   // Generic Claude 4+ form: claude-<line>-<major>[-<minor>], ignoring date and
   // provider suffixes. A 1–2 digit segment is a minor version; 8 digits is a
   // date. Covers lines/versions released after this code was written.
-  const generic = name.match(/claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2})(?!\d))?(?!\d)/)
+  const generic = name.match(/claude-([a-z]+)-(\d{1,2})(?:[-.](\d{1,2})(?!\d))?(?!\d)/)
   if (generic) {
     const [, line, major, minor] = generic
     return minor && minor !== '0'

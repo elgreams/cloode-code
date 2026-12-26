@@ -91,6 +91,7 @@ export function readFileSyncWithMetadata(filePath: string): {
   content: string
   encoding: BufferEncoding
   lineEndings: LineEndingType
+  raw: string
 } {
   const fs = getFsImplementation()
   const { resolvedPath, isSymlink } = safeResolvePath(fs, filePath)
@@ -109,6 +110,7 @@ export function readFileSyncWithMetadata(filePath: string): {
     content: raw.replaceAll('\r\n', '\n'),
     encoding,
     lineEndings,
+    raw,
   }
 }
 

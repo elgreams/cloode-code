@@ -459,6 +459,7 @@ export const FileEditTool = buildTool({
       fileExists,
       encoding,
       lineEndings: endings,
+      raw,
     } = readFileForEdit(absoluteFilePath)
 
     if (fileExists) {
@@ -502,7 +503,7 @@ export const FileEditTool = buildTool({
 
     // 5. Write to disk
     assertWriteTargetUnchanged(absoluteFilePath)
-    writeTextContent(absoluteFilePath, updatedFile, encoding, endings)
+    writeTextContent(absoluteFilePath, updatedFile, encoding, endings, raw)
 
     // Notify LSP servers about file modification (didChange) and save (didSave)
     const lspManager = getLspServerManager()
@@ -615,6 +616,7 @@ function readFileForEdit(absoluteFilePath: string): {
   fileExists: boolean
   encoding: BufferEncoding
   lineEndings: LineEndingType
+  raw: string
 } {
   try {
     // eslint-disable-next-line custom-rules/no-sync-fs
@@ -624,6 +626,7 @@ function readFileForEdit(absoluteFilePath: string): {
       fileExists: true,
       encoding: meta.encoding,
       lineEndings: meta.lineEndings,
+      raw: meta.raw,
     }
   } catch (e) {
     if (isENOENT(e)) {
@@ -632,6 +635,7 @@ function readFileForEdit(absoluteFilePath: string): {
         fileExists: false,
         encoding: 'utf8',
         lineEndings: 'LF',
+        raw: '',
       }
     }
     throw e

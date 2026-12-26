@@ -412,12 +412,13 @@ async function translateCodexStreamToAnthropic(
       let inToolCall = false
       let hadToolCalls = false
       let inReasoningBlock = false
+      let ended: 'complete' | 'incomplete' | undefined
 
       try {
         const reader = codexResponse.body?.getReader()
         if (!reader) {
           emitTextBlock(controller, encoder, contentBlockIndex, 'Error: No response body')
-          finishStream(controller, encoder, outputTokens, inputTokens, false)
+          finishStream(controller, encoder, outputTokens, inputTokens, false, false)
           return
         }
 
@@ -639,8 +640,14 @@ async function translateCodexStreamToAnthropic(
               }
             }
 
+            else if (eventType === 'response.failed' || eventType === 'error') {
+              const failed = event.response as { error?: { message?: string } } | undefined
+              throw new Error(failed?.error?.message || (event.message as string) || 'The reply failed')
+            }
+
             // Response completed — extract usage
-            else if (eventType === 'response.completed') {
+            else if (eventType === 'response.completed' || eventType === 'response.incomplete') {
+              ended = eventType === 'response.completed' ? 'complete' : 'incomplete'
               const response = event.response as Record<string, unknown>
               if (typeof response?.model === 'string') {
                 lastServedCodexModel = response.model
@@ -654,6 +661,12 @@ async function translateCodexStreamToAnthropic(
           }
         }
       } catch (err) {
+        if (inToolCall) {
+          // Closing the block would run a half-written tool call
+          controller.close()
+          return
+        }
+        ended = 'complete'
         // If we're in the middle of a text block, emit the error there
         if (!currentTextBlockStarted) {
           controller.enqueue(
@@ -676,6 +689,12 @@ async function translateCodexStreamToAnthropic(
             })),
           ),
         )
+      }
+
+      if (!ended && inToolCall) {
+        // Cut off: closing the block would run a half-written tool call
+        controller.close()
+        return
       }
 
       // Close any remaining open blocks
@@ -703,7 +722,12 @@ async function translateCodexStreamToAnthropic(
         closeToolCallBlock(controller, encoder, contentBlockIndex, currentToolCallId, currentToolCallName, currentToolCallArgs)
       }
 
-      finishStream(controller, encoder, outputTokens, inputTokens, hadToolCalls)
+      if (!ended) {
+        // Without a stop reason, the caller knows the reply was cut off
+        controller.close()
+        return
+      }
+      finishStream(controller, encoder, outputTokens, inputTokens, hadToolCalls, ended === 'incomplete')
     },
   })
 
@@ -765,9 +789,10 @@ async function translateCodexStreamToAnthropic(
     outputTokens: number,
     inputTokens: number,
     hadToolCalls: boolean,
+    hitLimit: boolean,
   ) {
     // Use 'tool_use' stop reason when model made tool calls
-    const stopReason = hadToolCalls ? 'tool_use' : 'end_turn'
+    const stopReason = hitLimit ? 'max_tokens' : hadToolCalls ? 'tool_use' : 'end_turn'
 
     controller.enqueue(
       encoder.encode(

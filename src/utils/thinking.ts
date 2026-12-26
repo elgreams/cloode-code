@@ -2,7 +2,7 @@
 import type { Theme } from './theme.js'
 import { feature } from 'bun:bundle'
 import { getFeatureValue_CACHED_MAY_BE_STALE } from '../services/analytics/growthbook.js'
-import { getCanonicalName } from './model/model.js'
+import { getCanonicalName, isClaude5OrLater } from './model/model.js'
 import { get3PModelCapabilityOverride } from './model/modelSupportOverrides.js'
 import { getRegistryModel } from './model/modelRegistry.js'
 import { isOpenAICompatModel } from '../services/api/openai-compat/registry.js'
@@ -116,7 +116,11 @@ export function modelSupportsThinking(model: string): boolean {
     return !canonical.includes('claude-3-')
   }
   // 3P (Bedrock/Vertex): only Opus 4+ and Sonnet 4+
-  return canonical.includes('sonnet-4') || canonical.includes('opus-4')
+  return (
+    canonical.includes('sonnet-4') ||
+    canonical.includes('opus-4') ||
+    isClaude5OrLater(canonical)
+  )
 }
 
 // @[MODEL LAUNCH]: Add the new model to the allowlist if it supports adaptive thinking.
@@ -140,9 +144,8 @@ export function modelSupportsAdaptiveThinking(model: string): boolean {
     canonical.includes('opus-4-6') ||
     canonical.includes('opus-4-7') ||
     canonical.includes('opus-4-8') ||
-    canonical.includes('opus-5-5') ||
     canonical.includes('sonnet-4-6') ||
-    canonical.includes('fable')
+    isClaude5OrLater(canonical)
   ) {
     return true
   }

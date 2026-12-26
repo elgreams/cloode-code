@@ -62,7 +62,9 @@ type EnvLike = Record<string, string | undefined>
  * @param env Environment variables to check (defaults to process.env for production use)
  */
 export function getProxyUrl(env: EnvLike = process.env): string | undefined {
-  return env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY
+  const url =
+    env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY
+  return url && !url.includes('://') ? `http://${url}` : url
 }
 
 /**

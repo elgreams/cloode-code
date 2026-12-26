@@ -550,3 +550,16 @@ function extractCliName(command: string | undefined): string | undefined {
   }
   return undefined
 }
+
+/** The earlier parts of a final reply that was cut off and then continued. */
+export function textBeforeCutOff(messages: readonly Message[]): string {
+  let text = ''
+  for (const message of messages) {
+    if (message.type === 'user') text = ''
+    if (message.type !== 'assistant' || !message.continuesInNext) continue
+    for (const block of message.message.content) {
+      if (block.type === 'text') text += block.text
+    }
+  }
+  return text
+}

@@ -71,6 +71,8 @@ export type AssistantMessage = Base & {
   message: BetaMessage
   requestId?: string
   isApiErrorMessage?: boolean
+  /** Cut off, and the next reply picks up where it stopped. */
+  continuesInNext?: boolean
   apiError?: 'max_output_tokens' | (string & {})
   error?: SDKAssistantMessageError
   errorDetails?: string

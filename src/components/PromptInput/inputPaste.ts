@@ -1,4 +1,4 @@
-import { getPastedTextRefNumLines } from 'src/history.js'
+import { expandPastedTextRefs, getPastedTextRefNumLines } from 'src/history.js'
 import type { PastedContent } from 'src/utils/config.js'
 
 const TRUNCATION_THRESHOLD = 10000 // Characters before we truncate
@@ -83,7 +83,8 @@ export function maybeTruncateInput(
       [nextPasteId]: {
         id: nextPasteId,
         type: 'text',
-        content: placeholderContent,
+        // Placeholders in here won't be looked at again when it's sent
+        content: expandPastedTextRefs(placeholderContent, pastedContents),
       },
     },
   }

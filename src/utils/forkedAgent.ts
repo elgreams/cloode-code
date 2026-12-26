@@ -241,12 +241,13 @@ export function extractResultText(
   const lastAssistantMessage = getLastAssistantMessage(agentMessages)
   if (!lastAssistantMessage) return defaultText
 
-  const textContent = extractTextContent(
-    lastAssistantMessage.message.content,
-    '\n',
-  )
-
-  return textContent || defaultText
+  // The last message may hold only a tool call
+  for (const message of agentMessages.toReversed()) {
+    if (message.type !== 'assistant') continue
+    const text = extractTextContent(message.message.content, '\n')
+    if (text) return text
+  }
+  return defaultText
 }
 
 /**

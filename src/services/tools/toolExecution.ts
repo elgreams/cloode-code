@@ -831,7 +831,18 @@ async function checkPermissionsAndCallTool(
       case 'hookPermissionResult':
         // A block from one hook is final, whatever slower hooks return.
         if (hookPermissionResult?.behavior !== 'deny') {
-          hookPermissionResult = result.hookPermissionResult
+          // Keep a faster hook's rewrite of the input if this one has none
+          const rewritten =
+            hookPermissionResult && 'updatedInput' in hookPermissionResult
+              ? hookPermissionResult.updatedInput
+              : undefined
+          const latest = result.hookPermissionResult
+          hookPermissionResult =
+            rewritten &&
+            (latest.behavior === 'allow' || latest.behavior === 'ask') &&
+            !latest.updatedInput
+              ? { ...latest, updatedInput: rewritten }
+              : latest
         }
         break
       case 'hookUpdatedInput':

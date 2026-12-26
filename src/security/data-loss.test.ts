@@ -121,6 +121,33 @@ test('files that are not UTF-8 are not damaged', async () => {
   for (const [name, bytes] of [['utf8.txt', Buffer.from('a café')], ['bom.txt', Buffer.from('\uFEFFa café')], ['utf16le.txt', Buffer.from('\uFEFFa café', 'utf16le')], ['fffd.txt', Buffer.from('a \uFFFD')]] as const) expect([name, await check(name, bytes)]).not.toEqual([name, 11])
 })
 
+test('editing keeps a mix of line endings', async () => {
+  const { writeTextContent } = await import('../utils/file.js')
+  const { FileEditTool } = await import('../tools/FileEditTool/FileEditTool.js')
+  const { getFileModificationTime } = await import('../utils/file.js')
+  const path = join(repo, 'mixed.txt')
+  const edit = async (before: string, old_string: string, new_string: string, replace_all = false) => {
+    writeFileSync(path, before)
+    const readFileState = new Map([[path, { content: before.replaceAll('\r\n', '\n'), timestamp: getFileModificationTime(path) }]])
+    await FileEditTool.call({ file_path: path, old_string, new_string, replace_all }, { readFileState, updateFileHistoryState: () => {}, dynamicSkillDirTriggers: new Set() } as any, undefined as any, { uuid: randomUUID() } as any)
+    return readFileSync(path, 'utf8')
+  }
+  const mixed = 'a\r\nb\nc\r\nd\ne'
+  expect(await edit(mixed, 'c', 'C')).toBe('a\r\nb\nC\r\nd\ne')
+  expect(await edit(mixed, 'b\nc', 'x')).toBe('a\r\nx\nd\ne')
+  expect(await edit(mixed, 'c', 'c\nnew')).toBe('a\r\nb\nc\r\nnew\r\nd\ne')
+  expect(await edit(mixed, 'e', 'e\nf\n')).toBe('a\r\nb\nc\r\nd\ne\nf\n')
+  expect(await edit('x\r\ny\nx\nx\r\n', 'x', 'z', true)).toBe('z\r\ny\nz\nz\r\n')
+  expect(await edit('a\r\nb\r\n', 'b', 'b\nc')).toBe('a\r\nb\r\nc\r\n')
+  expect(await edit('a\nb\n', 'b', 'b\nc')).toBe('a\nb\nc\n')
+  // Every line changed in a big file
+  const big = Array.from({ length: 60_000 }, (_, i) => `line ${i}${i % 3 ? '\n' : '\r\n'}`).join('')
+  const start = Date.now()
+  writeTextContent(path, big.replaceAll('line', 'row').replaceAll('\r\n', '\n'), 'utf8', 'LF', big)
+  expect(readFileSync(path, 'utf8') === big.replaceAll('line', 'row')).toBe(true)
+  expect(Date.now() - start).toBeLessThan(5000)
+}, 20_000)
+
 test('saving a setting keeps a recent edit made by hand', async () => {
   const { getSettingsForSource, updateSettingsForSource } = await import('../utils/settings/settings.js')
   const { addPermissionRulesToSettings } = await import('../utils/permissions/permissionsLoader.js')

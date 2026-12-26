@@ -105,6 +105,7 @@ import {
   handleOrphanedPermission,
   isResultSuccessful,
   normalizeMessage,
+  textBeforeCutOff,
 } from './utils/queryHelpers.js'
 
 // Dead code elimination: conditional import for coordinator mode
@@ -1146,7 +1147,7 @@ export class QueryEngine {
       duration_ms: Date.now() - startTime,
       duration_api_ms: getTotalAPIDuration(),
       num_turns: turnCount,
-      result: textResult,
+      result: textBeforeCutOff(messages) + textResult,
       stop_reason: lastStopReason,
       session_id: getSessionId(),
       total_cost_usd: getTotalCost(),

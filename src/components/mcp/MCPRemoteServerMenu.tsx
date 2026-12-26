@@ -260,13 +260,6 @@ export function MCPRemoteServerMenu({
     const controller = new AbortController();
     authAbortControllerRef.current = controller;
     try {
-      // Revoke existing tokens if re-authenticating, but preserve step-up
-      // auth state so the next OAuth flow can reuse cached scope/discovery.
-      if (server.isAuthenticated && server.config) {
-        await revokeServerTokens(server.name, server.config, {
-          preserveStepUpState: true
-        });
-      }
       if (server.config) {
         await performMCPOAuthFlow(server.name, server.config, setAuthorizationUrl, controller.signal, {
           onWaitingForCallback: submit => {

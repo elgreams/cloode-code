@@ -162,8 +162,10 @@ Your response must be a JSON object matching one of the following schemas:
             blockingError: `Prompt hook condition was not met: ${parsed.data.reason}`,
             command: hook.prompt,
           },
-          preventContinuation: true,
-          stopReason: parsed.data.reason,
+          // For these, "not met" means Claude should keep working
+          ...(hookEvent === 'Stop' || hookEvent === 'SubagentStop'
+            ? {}
+            : { preventContinuation: true, stopReason: parsed.data.reason }),
         }
       }
 

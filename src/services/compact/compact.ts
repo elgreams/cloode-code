@@ -117,6 +117,7 @@ import {
   getCompactPrompt,
   getCompactUserSummaryMessage,
   getPartialCompactPrompt,
+  looksLikeSummary,
 } from './prompt.js'
 
 export const POST_COMPACT_MAX_FILES_TO_RESTORE = 5
@@ -1141,7 +1142,30 @@ export function createCompactCanUseTool(): CanUseToolFn {
   })
 }
 
-async function streamCompactSummary({
+/** Asks again once if the reply carries on the chat instead of summarizing it. */
+async function streamCompactSummary(
+  request: Parameters<typeof requestCompactSummary>[0],
+): Promise<AssistantMessage> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await requestCompactSummary(request)
+    const text = getAssistantMessageText(response)
+    if (
+      !text ||
+      response.isApiErrorMessage ||
+      startsWithApiErrorPrefix(text) ||
+      text.startsWith(PROMPT_TOO_LONG_ERROR_MESSAGE) ||
+      looksLikeSummary(text)
+    ) {
+      return response
+    }
+    logForDebugging('Compact: the reply was not a summary', { level: 'warn' })
+  }
+  throw new Error(
+    'Failed to generate conversation summary - the reply was not a summary. Your conversation was kept as it was.',
+  )
+}
+
+async function requestCompactSummary({
   messages,
   summaryRequest,
   appState,

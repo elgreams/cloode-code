@@ -737,7 +737,7 @@ export async function preserveGitStateForIssue(): Promise<PreservedGitState | nu
     if (await isShallowClone()) {
       logForDebugging('Shallow clone detected, using HEAD-only mode for issue')
       const [{ stdout: patch }, untrackedFiles] = await Promise.all([
-        execFileNoThrow(gitExe(), ['diff', 'HEAD']),
+        execFileNoThrow(gitExe(), ['diff', 'HEAD', '--']),
         captureUntrackedFiles(),
       ])
       return {
@@ -758,7 +758,7 @@ export async function preserveGitStateForIssue(): Promise<PreservedGitState | nu
       // No remote found - use HEAD-only mode
       logForDebugging('No remote found, using HEAD-only mode for issue')
       const [{ stdout: patch }, untrackedFiles] = await Promise.all([
-        execFileNoThrow(gitExe(), ['diff', 'HEAD']),
+        execFileNoThrow(gitExe(), ['diff', 'HEAD', '--']),
         captureUntrackedFiles(),
       ])
       return {
@@ -783,7 +783,7 @@ export async function preserveGitStateForIssue(): Promise<PreservedGitState | nu
       // Merge-base failed - fall back to HEAD-only
       logForDebugging('Merge-base failed, using HEAD-only mode for issue')
       const [{ stdout: patch }, untrackedFiles] = await Promise.all([
-        execFileNoThrow(gitExe(), ['diff', 'HEAD']),
+        execFileNoThrow(gitExe(), ['diff', 'HEAD', '--']),
         captureUntrackedFiles(),
       ])
       return {

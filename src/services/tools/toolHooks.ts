@@ -375,7 +375,11 @@ export async function resolveHookPermissionDecision(
       hookInput,
       toolUseContext,
     )
-    if (ruleCheck === null) {
+    // Plan mode's "no changes" is the user's choice, so a hook can't lift it
+    const breaksPlanMode =
+      toolUseContext.getAppState().toolPermissionContext.mode === 'plan' &&
+      !tool.isReadOnly(hookInput)
+    if (ruleCheck === null && !breaksPlanMode) {
       logForDebugging(
         interactionSatisfied
           ? `Hook satisfied user interaction for ${tool.name} via updatedInput`
@@ -383,15 +387,15 @@ export async function resolveHookPermissionDecision(
       )
       return { decision: hookPermissionResult, input: hookInput }
     }
-    if (ruleCheck.behavior === 'deny') {
+    if (ruleCheck?.behavior === 'deny') {
       logForDebugging(
         `Hook approved tool use for ${tool.name}, but deny rule overrides: ${ruleCheck.message}`,
       )
       return { decision: ruleCheck, input: hookInput }
     }
-    // ask rule — dialog required despite hook approval
+    // ask rule or plan mode — normal permission flow despite hook approval
     logForDebugging(
-      `Hook approved tool use for ${tool.name}, but ask rule requires prompt`,
+      `Hook approved tool use for ${tool.name}, but ${ruleCheck ? 'an ask rule' : 'plan mode'} requires prompt`,
     )
     return {
       decision: await canUseTool(

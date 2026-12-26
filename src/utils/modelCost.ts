@@ -83,6 +83,31 @@ export const COST_TIER_4_20 = {
   webSearchRequests: 0.01,
 } as const satisfies ModelCosts
 
+// Pricing tier for Sonnet 5, 5.5 and 5.6: $2 input / $10 output per Mtok
+export const COST_TIER_2_10 = {
+  inputTokens: 2,
+  outputTokens: 10,
+  promptCacheWriteTokens: 2.5,
+  promptCacheReadTokens: 0.2,
+  webSearchRequests: 0.01,
+} as const satisfies ModelCosts
+
+// Pricing for Haiku 5.5: $0.10 / $0.50 per Mtok, more for long prompts
+export const COST_HAIKU_55 = {
+  inputTokens: 0.1,
+  outputTokens: 0.5,
+  promptCacheWriteTokens: 0.125,
+  promptCacheReadTokens: 0.01,
+  webSearchRequests: 0.01,
+} as const satisfies ModelCosts
+export const COST_HAIKU_55_LONG = {
+  inputTokens: 0.5,
+  outputTokens: 2.5,
+  promptCacheWriteTokens: 0.625,
+  promptCacheReadTokens: 0.05,
+  webSearchRequests: 0.01,
+} as const satisfies ModelCosts
+
 // Pricing tier for Fable 5: $10 input / $50 output per Mtok
 export const COST_TIER_10_50 = {
   inputTokens: 10,
@@ -166,6 +191,20 @@ export const MODEL_COSTS: Record<ModelShortName, ModelCosts> = {
     COST_TIER_4_20,
   [firstPartyNameToCanonical(CLAUDE_FABLE_5_CONFIG.firstParty)]:
     COST_TIER_10_50,
+  // Prices from the release notes
+  'claude-fable-5-1': { ...COST_TIER_10_50, promptCacheReadTokens: 0.25 },
+  'claude-fable-5-2': {
+    inputTokens: 8,
+    outputTokens: 40,
+    promptCacheWriteTokens: 10,
+    promptCacheReadTokens: 0.2,
+    webSearchRequests: 0.01,
+  },
+  'claude-opus-5-6': COST_TIER_4_20,
+  'claude-sonnet-5': COST_TIER_2_10,
+  'claude-sonnet-5-5': COST_TIER_2_10,
+  'claude-sonnet-5-6': COST_TIER_2_10,
+  'claude-haiku-5-5': COST_HAIKU_55,
 }
 
 /**
@@ -183,6 +222,9 @@ function tokensToUSDCost(modelCosts: ModelCosts, usage: Usage): number {
       modelCosts.promptCacheReadTokens +
     ((usage.cache_creation_input_tokens ?? 0) / 1_000_000) *
       modelCosts.promptCacheWriteTokens +
+    // Keeping the cache for an hour costs 2x input instead of 1.25x
+    ((usage.cache_creation?.ephemeral_1h_input_tokens ?? 0) / 1_000_000) *
+      (modelCosts.inputTokens * 2 - modelCosts.promptCacheWriteTokens) +
     (usage.server_tool_use?.web_search_requests ?? 0) *
       modelCosts.webSearchRequests
   )
@@ -207,6 +249,14 @@ export function getModelCosts(model: string, usage: Usage): ModelCosts {
   ) {
     const isFastMode = usage.speed === 'fast'
     return getOpus46CostTier(isFastMode)
+  }
+
+  if (shortName === 'claude-haiku-5-5') {
+    const promptTokens =
+      (usage.input_tokens ?? 0) +
+      (usage.cache_read_input_tokens ?? 0) +
+      (usage.cache_creation_input_tokens ?? 0)
+    return promptTokens > 100_000 ? COST_HAIKU_55_LONG : COST_HAIKU_55
   }
 
   // Same line + major version (e.g. claude-fable-5-2 → claude-fable-5) is the

@@ -164,7 +164,7 @@ export async function* getTimestampedHistory(): AsyncGenerator<TimestampedHistor
   const seen = new Set<string>()
 
   for await (const entry of makeLogEntryReader()) {
-    if (!entry || typeof entry.project !== 'string') continue
+    if (!entry || typeof entry.project !== 'string' || typeof entry.display !== 'string') continue
     if (entry.project !== currentProject) continue
     if (seen.has(entry.display)) continue
     seen.add(entry.display)
@@ -195,7 +195,7 @@ export async function* getHistory(): AsyncGenerator<HistoryEntry> {
 
   for await (const entry of makeLogEntryReader()) {
     // Skip malformed entries (corrupted file, old format, or invalid JSON structure)
-    if (!entry || typeof entry.project !== 'string') continue
+    if (!entry || typeof entry.project !== 'string' || typeof entry.display !== 'string') continue
     if (entry.project !== currentProject) continue
 
     if (entry.sessionId === currentSession) {

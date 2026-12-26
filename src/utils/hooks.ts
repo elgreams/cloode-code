@@ -3975,6 +3975,7 @@ export async function* executeSubagentStartHooks(
  * @param signal Optional AbortSignal to cancel hook execution
  * @param timeoutMs Optional timeout in milliseconds for hook execution
  * @returns Object with optional newCustomInstructions and userDisplayMessage
+ * @throws If a hook blocks compaction
  */
 export async function executePreCompactHooks(
   compactData: {
@@ -4003,6 +4004,13 @@ export async function executePreCompactHooks(
 
   if (results.length === 0) {
     return {}
+  }
+
+  const blocking = results.find(result => result.blocked)
+  if (blocking) {
+    throw new Error(
+      `Compaction blocked by a PreCompact hook${blocking.output.trim() ? `: ${blocking.output.trim()}` : ''}`,
+    )
   }
 
   // Extract custom instructions from successful hooks with non-empty output

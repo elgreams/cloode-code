@@ -1,3 +1,4 @@
+import { z } from 'zod/v4'
 import { feature } from 'bun:bundle'
 import type {
   Base64ImageSource,
@@ -32,6 +33,7 @@ import {
   ListRootsRequestSchema,
   type ListToolsResult,
   ListToolsResultSchema,
+  ToolSchema,
   McpError,
   type PromptMessage,
   type ResourceLink,
@@ -1779,9 +1781,19 @@ export const fetchToolsForClient = memoizeWithLRU(
       const tools = await fetchAllPages(async cursor => {
         const result = (await client.client.request(
           { method: 'tools/list', params: { cursor } },
-          ListToolsResultSchema,
-        )) as ListToolsResult
-        return [result.tools, result.nextCursor]
+          ListToolsResultSchema.extend({ tools: z.array(z.unknown()) }),
+        )) as { tools: unknown[]; nextCursor?: string }
+        // One badly described tool shouldn't hide the others
+        const valid = result.tools.flatMap(tool => {
+          const parsed = ToolSchema.safeParse(tool)
+          if (parsed.success) return [parsed.data]
+          logMCPError(
+            client.name,
+            `Skipped a tool with an invalid description (${(tool as { name?: string } | null)?.name}): ${parsed.error.message}`,
+          )
+          return []
+        })
+        return [valid, result.nextCursor]
       })
 
       // Sanitize tool data from MCP server
@@ -3160,14 +3172,12 @@ async function callMCPTool({
         Array.isArray(result.content) &&
         result.content.length > 0
       ) {
-        const firstContent = result.content[0]
-        if (
-          firstContent &&
-          typeof firstContent === 'object' &&
-          'text' in firstContent
-        ) {
-          errorDetails = firstContent.text
-        }
+        const texts = result.content.flatMap(block =>
+          block && typeof block === 'object' && 'text' in block
+            ? [String(block.text)]
+            : [],
+        )
+        if (texts.length > 0) errorDetails = texts.join('\n')
       } else if ('error' in result) {
         // Fallback for legacy error format
         errorDetails = String(result.error)

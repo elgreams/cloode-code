@@ -561,7 +561,10 @@ export function getAssistantMessageFromError(
   // Use case-insensitive check since Vertex returns "Prompt is too long" (capitalized)
   if (
     error instanceof Error &&
-    error.message.toLowerCase().includes('prompt is too long')
+    // The other wordings come from gateways and other providers
+    /prompt is too long|maximum context length|input is too long|context_length_exceeded/i.test(
+      error.message,
+    )
   ) {
     // Content stays generic (UI matches on exact string). The raw error with
     // token counts goes into errorDetails — reactive compact's retry loop

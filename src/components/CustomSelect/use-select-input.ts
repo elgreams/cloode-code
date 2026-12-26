@@ -116,7 +116,7 @@ export const useSelectInput = <T>({
       handlers['select:next'] = () => {
         if (onDownFromLastItem) {
           const lastOption = options[options.length - 1]
-          if (lastOption && state.focusedValue === lastOption.value) {
+          if (lastOption && state.getFocusedValue() === lastOption.value) {
             onDownFromLastItem()
             return
           }
@@ -126,7 +126,7 @@ export const useSelectInput = <T>({
       handlers['select:previous'] = () => {
         if (onUpFromFirstItem && state.visibleFromIndex === 0) {
           const firstOption = options[0]
-          if (firstOption && state.focusedValue === firstOption.value) {
+          if (firstOption && state.getFocusedValue() === firstOption.value) {
             onUpFromFirstItem()
             return
           }
@@ -135,15 +135,16 @@ export const useSelectInput = <T>({
       }
       handlers['select:accept'] = () => {
         if (disableSelection === true) return
-        if (state.focusedValue === undefined) return
+        const focusedValue = state.getFocusedValue()
+        if (focusedValue === undefined) return
 
-        const focusedOption = options.find(
-          opt => opt.value === state.focusedValue,
-        )
+        const focusedOption = options.find(opt => opt.value === focusedValue)
         if (focusedOption?.disabled === true) return
+        // Moved to a text field a moment ago: nothing has been typed there yet
+        if (focusedOption?.type === 'input') return
 
         state.selectFocusedOption?.()
-        state.onChange?.(state.focusedValue)
+        state.onChange?.(focusedValue)
       }
     }
 
@@ -174,13 +175,13 @@ export const useSelectInput = <T>({
     (input, key, event: InputEvent) => {
       const normalizedInput = normalizeFullWidthDigits(input)
       const focusedOption = options.find(
-        opt => opt.value === state.focusedValue,
+        opt => opt.value === state.getFocusedValue(),
       )
       const currentIsInInput = focusedOption?.type === 'input'
 
       // Handle Tab key for input mode toggling
-      if (key.tab && onInputModeToggle && state.focusedValue !== undefined) {
-        onInputModeToggle(state.focusedValue)
+      if (key.tab && onInputModeToggle && state.getFocusedValue() !== undefined) {
+        onInputModeToggle(state.getFocusedValue())
         return
       }
 
@@ -199,7 +200,7 @@ export const useSelectInput = <T>({
         if (key.downArrow || (key.ctrl && input === 'n')) {
           if (onDownFromLastItem) {
             const lastOption = options[options.length - 1]
-            if (lastOption && state.focusedValue === lastOption.value) {
+            if (lastOption && state.getFocusedValue() === lastOption.value) {
               onDownFromLastItem()
               event.stopImmediatePropagation()
               return
@@ -212,7 +213,7 @@ export const useSelectInput = <T>({
         if (key.upArrow || (key.ctrl && input === 'p')) {
           if (onUpFromFirstItem && state.visibleFromIndex === 0) {
             const firstOption = options[0]
-            if (firstOption && state.focusedValue === firstOption.value) {
+            if (firstOption && state.getFocusedValue() === firstOption.value) {
               onUpFromFirstItem()
               event.stopImmediatePropagation()
               return
@@ -243,12 +244,12 @@ export const useSelectInput = <T>({
         if (
           isMultiSelect &&
           normalizeFullWidthSpace(input) === ' ' &&
-          state.focusedValue !== undefined
+          state.getFocusedValue() !== undefined
         ) {
           const isFocusedOptionDisabled = focusedOption?.disabled === true
           if (!isFocusedOptionDisabled) {
             state.selectFocusedOption?.()
-            state.onChange?.(state.focusedValue)
+            state.onChange?.(state.getFocusedValue())
           }
         }
 

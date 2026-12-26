@@ -9,6 +9,7 @@ import {
   mkdir,
   readFile,
   realpath,
+  rename,
   stat,
   unlink,
 } from 'fs/promises'
@@ -820,11 +821,11 @@ async function createBackup(
   // on large tracked files). Lazy mkdir: 99% of calls hit the fast path
   // (directory already exists); on ENOENT, mkdir then retry.
   try {
-    await copyFile(filePath, backupPath)
+    await copyWhole(filePath, backupPath)
   } catch (e: unknown) {
     if (!isENOENT(e)) throw e
     await mkdir(dirname(backupPath), { recursive: true })
-    await copyFile(filePath, backupPath)
+    await copyWhole(filePath, backupPath)
   }
 
   // Preserve file permissions on the backup.
@@ -839,6 +840,18 @@ async function createBackup(
     backupFileName,
     version,
     backupTime: new Date(),
+  }
+}
+
+/** Copies under a temporary name first, so a failed copy can't pass for a backup. */
+async function copyWhole(from: string, to: string): Promise<void> {
+  const temporary = `${to}.${process.pid}.tmp`
+  try {
+    await copyFile(from, temporary)
+    await rename(temporary, to)
+  } catch (e) {
+    await unlink(temporary).catch(() => {})
+    throw e
   }
 }
 
@@ -1043,7 +1056,7 @@ export async function copyFileHistoryForResume(log: LogOption): Promise<void> {
               )
               // Fallback to copy if hard link fails
               try {
-                await copyFile(oldBackupPath, newBackupPath)
+                await copyWhole(oldBackupPath, newBackupPath)
               } catch (copyErr) {
                 logError(
                   new Error(

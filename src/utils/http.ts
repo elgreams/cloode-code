@@ -11,6 +11,7 @@ import {
   isClaudeAISubscriber,
 } from './auth.js'
 import { getReportedClientVersion } from './model/clientVersion.js'
+import { isFirstPartyAnthropicBaseUrl } from './model/providers.js'
 import { getClaudeCodeUserAgent } from './userAgent.js'
 import { getWorkload } from './workloadContext.js'
 
@@ -83,8 +84,13 @@ export function getAuthHeaders(): AuthHeaders {
       },
     }
   }
-  // TODO: this will fail if the API key is being set to an LLM Gateway key
-  // should we try to query keychain / credentials for a valid Anthropic key?
+  // These headers go to Anthropic, which must not get another service's key
+  if (!isFirstPartyAnthropicBaseUrl()) {
+    return {
+      headers: {},
+      error: 'Not available with a custom ANTHROPIC_BASE_URL',
+    }
+  }
   const apiKey = getAnthropicApiKey()
   if (!apiKey) {
     return {

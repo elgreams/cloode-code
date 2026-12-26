@@ -61,12 +61,12 @@ export const getGitStatus = memoize(async (): Promise<string | null> => {
     const [branch, mainBranch, status, log, userName] = await Promise.all([
       getBranch(),
       getDefaultBranch(),
-      execFileNoThrow(gitExe(), ['--no-optional-locks', 'status', '--short'], {
+      execFileNoThrow(gitExe(), ['-c', 'color.ui=false', '--no-optional-locks', 'status', '--short'], {
         preserveOutputOnError: false,
       }).then(({ stdout }) => stdout.trim()),
       execFileNoThrow(
         gitExe(),
-        ['--no-optional-locks', 'log', '--oneline', '-n', '5'],
+        ['--no-optional-locks', 'log', '--no-color', '--oneline', '-n', '5'],
         {
           preserveOutputOnError: false,
         },

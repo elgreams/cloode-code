@@ -3093,6 +3093,9 @@ export async function generateFileAttachment(
       // indicating it was stored by FileEdit/WriteTool with actual mtimeMs.
 
       if (
+        existingFileState.offset === undefined &&
+        existingFileState.limit === undefined &&
+        !existingFileState.isPartialView &&
         existingFileState.timestamp <= mtimeMs &&
         mtimeMs === existingFileState.timestamp
       ) {

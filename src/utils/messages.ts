@@ -2736,6 +2736,9 @@ export function normalizeContentFromAPI(
         }
       }
       case 'text':
+        if (typeof contentBlock.text !== 'string') {
+          return { ...contentBlock, text: '' }
+        }
         if (contentBlock.text.trim().length === 0) {
           logEvent('tengu_model_whitespace_response', {
             length: contentBlock.text.length,
@@ -3678,6 +3681,7 @@ Read the team config to discover your teammates' names. Check the task list peri
       ])
     }
     case 'todo_reminder': {
+      if (!Array.isArray(attachment.content)) return []
       const todoItems = attachment.content
         .map((todo, index) => `${index + 1}. [${todo.status}] ${todo.content}`)
         .join('\n')
@@ -3695,7 +3699,7 @@ Read the team config to discover your teammates' names. Check the task list peri
       ])
     }
     case 'task_reminder': {
-      if (!isTodoV2Enabled()) {
+      if (!isTodoV2Enabled() || !Array.isArray(attachment.content)) {
         return []
       }
       const taskItems = attachment.content

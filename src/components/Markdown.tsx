@@ -120,6 +120,13 @@ function MarkdownWithHighlight(props) {
   }
   return t1;
 }
+/**
+ * A reply could contain the terminal's own code for links, showing one address
+ * and opening another. Links written as markdown aren't affected.
+ */
+export function withoutRawLinks(text: string): string {
+  return text.replace(/(?:\x1b\]|\x9d)(?:[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c))?/g, '');
+}
 function MarkdownBody(t0) {
   const $ = _c(7);
   const {
@@ -131,7 +138,7 @@ function MarkdownBody(t0) {
   configureMarked();
   let elements;
   if ($[0] !== children || $[1] !== dimColor || $[2] !== highlight || $[3] !== theme) {
-    const tokens = cachedLexer(stripPromptXMLTags(children));
+    const tokens = cachedLexer(withoutRawLinks(stripPromptXMLTags(children)));
     elements = [];
     let nonTableContent = "";
     const flushNonTableContent = function flushNonTableContent() {

@@ -713,12 +713,23 @@ export function findCommand(
   )
 }
 
+/** For what the user types: a skill can't stand in for a built-in like /login. */
+export function findSlashCommand(
+  commandName: string,
+  commands: Command[],
+): Command | undefined {
+  return (
+    commands.find(_ => _.type !== 'prompt' && _.name === commandName) ??
+    findCommand(commandName, commands)
+  )
+}
+
 export function hasCommand(commandName: string, commands: Command[]): boolean {
   return findCommand(commandName, commands) !== undefined
 }
 
 export function getCommand(commandName: string, commands: Command[]): Command {
-  const command = findCommand(commandName, commands)
+  const command = findSlashCommand(commandName, commands)
   if (!command) {
     throw ReferenceError(
       `Command ${commandName} not found. Available commands: ${commands

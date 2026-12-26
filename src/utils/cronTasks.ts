@@ -21,7 +21,7 @@ import {
 } from '../bootstrap/state.js'
 import { computeNextCronRun, parseCronExpression } from './cron.js'
 import { logForDebugging } from './debug.js'
-import { isFsInaccessible } from './errors.js'
+import { isENOENT, isFsInaccessible } from './errors.js'
 import { getFsImplementation } from './fsOperations.js'
 import { safeParseJSON } from './json.js'
 import { logError } from './log.js'
@@ -70,7 +70,7 @@ export type CronTask = {
   agentId?: string
 }
 
-type CronFile = { tasks: CronTask[] }
+type CronFile = { tasks: unknown[] }
 
 const CRON_FILE_REL = join('.claude', 'scheduled_tasks.json')
 
@@ -115,7 +115,7 @@ export async function readCronTasks(dir?: string): Promise<CronTask[]> {
   if (!Array.isArray(file.tasks)) return []
 
   const out: CronTask[] = []
-  for (const t of file.tasks) {
+  for (const t of file.tasks as Partial<CronTask>[]) {
     if (
       !t ||
       typeof t.id !== 'string' ||
@@ -168,12 +168,40 @@ export function hasCronTasksSync(dir?: string): boolean {
 }
 
 /**
+ * Changes the saved tasks. Entries we can't read are kept, and a file with a
+ * typo is left for the user to fix instead of being replaced.
+ */
+async function updateCronFile(
+  change: (tasks: unknown[]) => unknown[],
+  dir?: string,
+): Promise<void> {
+  const path = getCronFilePath(dir)
+  let raw = ''
+  try {
+    raw = await getFsImplementation().readFile(path, { encoding: 'utf-8' })
+  } catch (e: unknown) {
+    if (!isENOENT(e)) throw e
+  }
+  const tasks = raw.trim()
+    ? (safeParseJSON(raw, false) as Partial<CronFile> | null)?.tasks
+    : []
+  if (!Array.isArray(tasks)) {
+    throw new Error(
+      `${path} has a mistake in it, so it wasn't changed. Fix or delete it, then try again.`,
+    )
+  }
+  await writeCronTasks(change(tasks), dir)
+}
+
+const idOf = (task: unknown) => (task as Partial<CronTask> | null)?.id
+
+/**
  * Overwrite .claude/scheduled_tasks.json with the given tasks. Creates .claude/ if
  * missing. Empty task list writes an empty file (rather than deleting) so
  * the file watcher sees a change event on last-task-removed.
  */
-export async function writeCronTasks(
-  tasks: CronTask[],
+async function writeCronTasks(
+  tasks: unknown[],
   dir?: string,
 ): Promise<void> {
   const root = dir ?? getProjectRoot()
@@ -185,12 +213,7 @@ export async function writeCronTasks(
       throw new Error(`Refusing to write scheduled tasks: ${path} is a symlink`)
     }
   }
-  // Strip the runtime-only `durable` flag — everything on disk is durable
-  // by definition, and keeping the flag out means readCronTasks() naturally
-  // yields durable: undefined without having to set it explicitly.
-  const body: CronFile = {
-    tasks: tasks.map(({ durable: _durable, ...rest }) => rest),
-  }
+  const body: CronFile = { tasks }
   await writeFile(
     getCronFilePath(root),
     jsonStringify(body, null, 2) + '\n',
@@ -229,9 +252,7 @@ export async function addCronTask(
     addSessionCronTask({ ...task, ...(agentId ? { agentId } : {}) })
     return id
   }
-  const tasks = await readCronTasks()
-  tasks.push(task)
-  await writeCronTasks(tasks)
+  await updateCronFile(tasks => [...tasks, task])
   // CronCreate already asked the user about this one
   approveProjectItems([cronTaskItem(task)])
   return id
@@ -261,9 +282,8 @@ export async function removeCronTasks(
   }
   const idSet = new Set(ids)
   const tasks = await readCronTasks(dir)
-  const remaining = tasks.filter(t => !idSet.has(t.id))
-  if (remaining.length === tasks.length) return
-  await writeCronTasks(remaining, dir)
+  if (!tasks.some(t => idSet.has(t.id))) return
+  await updateCronFile(all => all.filter(t => !idSet.has(idOf(t)!)), dir)
 }
 
 /**
@@ -285,15 +305,14 @@ export async function markCronTasksFired(
   if (ids.length === 0) return
   const idSet = new Set(ids)
   const tasks = await readCronTasks(dir)
-  let changed = false
-  for (const t of tasks) {
-    if (idSet.has(t.id)) {
-      t.lastFiredAt = firedAt
-      changed = true
-    }
-  }
-  if (!changed) return
-  await writeCronTasks(tasks, dir)
+  if (!tasks.some(t => idSet.has(t.id))) return
+  await updateCronFile(
+    all =>
+      all.map(t =>
+        idSet.has(idOf(t)!) ? { ...(t as CronTask), lastFiredAt: firedAt } : t,
+      ),
+    dir,
+  )
 }
 
 /**

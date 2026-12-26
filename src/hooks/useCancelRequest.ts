@@ -142,13 +142,14 @@ export function CancelRequestHandler(props: CancelRequestHandlerProps): null {
     !isMessageSelectorVisible &&
     !isLocalJSXCommand &&
     !isHelpOpen &&
-    !isOverlayActive &&
-    !(isVimModeEnabled() && vimMode === 'INSERT')
+    !isOverlayActive
 
   // Escape (chat:cancel) defers to mode-exit when in special mode with empty
   // input, and to useBackgroundTaskNavigation when viewing a teammate
   const isEscapeActive =
     isContextActive &&
+    // Escape leaves INSERT mode. Ctrl+C should still interrupt.
+    !(isVimModeEnabled() && vimMode === 'INSERT') &&
     (canCancelRunningTask || hasQueuedCommands) &&
     !isInSpecialModeWithEmptyInput &&
     !isViewingTeammate

@@ -61,7 +61,7 @@ export async function fetchGitDiff(): Promise<GitDiffResult | null> {
   // before committing to expensive operations.
   const { stdout: shortstatOut, code: shortstatCode } = await execFileNoThrow(
     gitExe(),
-    ['--no-optional-locks', 'diff', 'HEAD', '--shortstat'],
+    ['--no-optional-locks', 'diff', '--shortstat', 'HEAD', '--'],
     { timeout: GIT_TIMEOUT_MS, preserveOutputOnError: false },
   )
 
@@ -81,7 +81,7 @@ export async function fetchGitDiff(): Promise<GitDiffResult | null> {
   // Get stats via --numstat (all uncommitted changes vs HEAD)
   const { stdout: numstatOut, code: numstatCode } = await execFileNoThrow(
     gitExe(),
-    ['--no-optional-locks', 'diff', 'HEAD', '--numstat'],
+    ['--no-optional-locks', 'diff', '--numstat', 'HEAD', '--'],
     { timeout: GIT_TIMEOUT_MS, preserveOutputOnError: false },
   )
 
@@ -123,7 +123,7 @@ export async function fetchGitDiffHunks(): Promise<
 
   const { stdout: diffOut, code: diffCode } = await execFileNoThrow(
     gitExe(),
-    ['--no-optional-locks', 'diff', 'HEAD'],
+    ['--no-optional-locks', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', 'HEAD', '--'],
     { timeout: GIT_TIMEOUT_MS, preserveOutputOnError: false },
   )
 
@@ -423,7 +423,7 @@ export async function fetchSingleFileGitDiff(
     const diffRef = await getDiffRef(gitRoot)
     const { stdout, code } = await execFileNoThrowWithCwd(
       gitExe(),
-      ['--no-optional-locks', 'diff', diffRef, '--', gitPath],
+      ['--no-optional-locks', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', diffRef, '--', gitPath],
       { cwd: gitRoot, timeout: SINGLE_FILE_DIFF_TIMEOUT_MS },
     )
     if (code !== 0) return null

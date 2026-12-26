@@ -29,6 +29,7 @@ import {
   getManagedFilePath,
   getManagedSettingsDropInDir,
 } from '../managedPath.js'
+import { withoutInvalidValues } from '../settings.js'
 import { type SettingsJson, SettingsSchema } from '../types.js'
 import {
   filterInvalidPermissionRules,
@@ -193,7 +194,10 @@ export function parseCommandOutputAsSettings(
   const parseResult = SettingsSchema().safeParse(data)
   if (!parseResult.success) {
     const errors = formatZodError(parseResult.error, sourcePath)
-    return { settings: {}, errors: [...ruleWarnings, ...errors] }
+    return {
+      settings: withoutInvalidValues(data, parseResult.error) ?? {},
+      errors: [...ruleWarnings, ...errors],
+    }
   }
   return { settings: parseResult.data, errors: ruleWarnings }
 }

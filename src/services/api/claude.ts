@@ -395,9 +395,11 @@ export function getCacheControl({
 function should1hCacheTTL(querySource?: QuerySource): boolean {
   // 3P Bedrock users get 1h TTL when opted in via env var — they manage their own billing
   // No GrowthBook gating needed since 3P users don't have GrowthBook configured
+  if (isEnvTruthy(process.env.FORCE_PROMPT_CACHING_5M)) return false
   if (
-    getAPIProvider() === 'bedrock' &&
-    isEnvTruthy(process.env.ENABLE_PROMPT_CACHING_1H_BEDROCK)
+    isEnvTruthy(process.env.ENABLE_PROMPT_CACHING_1H) ||
+    (getAPIProvider() === 'bedrock' &&
+      isEnvTruthy(process.env.ENABLE_PROMPT_CACHING_1H_BEDROCK))
   ) {
     return true
   }
@@ -421,7 +423,9 @@ function should1hCacheTTL(querySource?: QuerySource): boolean {
     const config = getFeatureValue_CACHED_MAY_BE_STALE<{
       allowlist?: string[]
     }>('tengu_prompt_cache_1h_config', {})
-    allowlist = config.allowlist ?? []
+    // The remote config isn't available here. Subagents are short-lived, so
+    // only the main chat is worth keeping for an hour.
+    allowlist = config.allowlist ?? ['repl_main_thread*', 'sdk']
     setPromptCache1hAllowlist(allowlist)
   }
 
@@ -953,8 +957,13 @@ function isToolResult(
 
 /**
  * Ensures messages contain at most `limit` media items (images + documents).
- * Strips oldest media first to preserve the most recent.
+ * Strips the oldest from tool results first, then the oldest the user attached.
  */
+const REMOVED_MEDIA = {
+  type: 'text' as const,
+  text: '[An older image or document was removed to stay within the limit]',
+}
+
 export function stripExcessMediaItems(
   messages: (UserMessage | AssistantMessage)[],
   limit: number,
@@ -974,14 +983,13 @@ export function stripExcessMediaItems(
   toRemove -= limit
   if (toRemove <= 0) return messages
 
-  return messages.map(msg => {
+  const withoutToolMedia = messages.map(msg => {
     if (toRemove <= 0) return msg
     const content = msg.message.content
     if (!Array.isArray(content)) return msg
 
     const before = toRemove
-    const stripped = content
-      .map(block => {
+    const stripped = content.map(block => {
         if (
           toRemove <= 0 ||
           !isToolResult(block) ||
@@ -997,14 +1005,7 @@ export function stripExcessMediaItems(
         })
         return filtered.length === block.content.length
           ? block
-          : { ...block, content: filtered }
-      })
-      .filter(block => {
-        if (toRemove > 0 && isMedia(block)) {
-          toRemove--
-          return false
-        }
-        return true
+          : { ...block, content: [...filtered, REMOVED_MEDIA] }
       })
 
     return before === toRemove
@@ -1013,6 +1014,18 @@ export function stripExcessMediaItems(
           ...msg,
           message: { ...msg.message, content: stripped },
         }
+  }) as (UserMessage | AssistantMessage)[]
+  if (toRemove <= 0) return withoutToolMedia
+
+  return withoutToolMedia.map(msg => {
+    const content = msg.message.content
+    if (toRemove <= 0 || !Array.isArray(content)) return msg
+    const stripped = content.map(block => {
+      if (toRemove <= 0 || !isMedia(block)) return block
+      toRemove--
+      return REMOVED_MEDIA
+    })
+    return { ...msg, message: { ...msg.message, content: stripped } }
   }) as (UserMessage | AssistantMessage)[]
 }
 
@@ -1768,6 +1781,7 @@ async function* queryModel(
   let usage: NonNullableUsage = EMPTY_USAGE
   let costUSD = 0
   let stopReason: BetaStopReason | null = null
+  let sawMessageStop = false
   let didFallBackToNonStreaming = false
   let fallbackMessage: AssistantMessage | undefined
   let maxOutputTokens = 0
@@ -2303,6 +2317,7 @@ async function* queryModel(
             break
           }
           case 'message_stop':
+            sawMessageStop = true
             break
         }
 
@@ -2371,6 +2386,16 @@ async function* queryModel(
             'unknown') as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
         })
         throw new Error('Stream ended without receiving any events')
+      }
+
+      // The connection dropped after part of the reply. Asking again could run a
+      // tool twice, so carry on from here, as after the output limit.
+      if (!stopReason && !sawMessageStop) {
+        yield createAssistantAPIErrorMessage({
+          content: `${API_ERROR_MESSAGE_PREFIX}: The connection dropped before the reply was finished.`,
+          apiError: 'max_output_tokens',
+          error: 'max_output_tokens',
+        })
       }
 
       // Log summary if any stalls occurred during streaming

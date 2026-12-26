@@ -25,7 +25,7 @@ import { OAUTH_BETA_HEADER } from '../constants/oauth.js'
 import { isClaudeAISubscriber } from './auth.js'
 import { has1mContext } from './context.js'
 import { isEnvDefinedFalsy, isEnvTruthy } from './envUtils.js'
-import { getCanonicalName } from './model/model.js'
+import { getCanonicalName, isClaude5OrLater } from './model/model.js'
 import { get3PModelCapabilityOverride } from './model/modelSupportOverrides.js'
 import { getRegistryModel } from './model/modelRegistry.js'
 import { getAPIProvider } from './model/providers.js'
@@ -108,7 +108,9 @@ export function modelSupportsISP(model: string): boolean {
     return !canonical.includes('claude-3-')
   }
   return (
-    canonical.includes('claude-opus-4') || canonical.includes('claude-sonnet-4')
+    canonical.includes('claude-opus-4') ||
+    canonical.includes('claude-sonnet-4') ||
+    isClaude5OrLater(canonical)
   )
 }
 
@@ -118,7 +120,8 @@ function vertexModelSupportsWebSearch(model: string): boolean {
   return (
     canonical.includes('claude-opus-4') ||
     canonical.includes('claude-sonnet-4') ||
-    canonical.includes('claude-haiku-4')
+    canonical.includes('claude-haiku-4') ||
+    isClaude5OrLater(canonical)
   )
 }
 
@@ -135,7 +138,8 @@ export function modelSupportsContextManagement(model: string): boolean {
   return (
     canonical.includes('claude-opus-4') ||
     canonical.includes('claude-sonnet-4') ||
-    canonical.includes('claude-haiku-4')
+    canonical.includes('claude-haiku-4') ||
+    isClaude5OrLater(canonical)
   )
 }
 

@@ -55,6 +55,7 @@ import {
 } from '../../utils/permissions/yoloClassifier.js'
 import { emitTaskProgress as emitTaskProgressEvent } from '../../utils/task/sdkProgress.js'
 import { isInProcessTeammate } from '../../utils/teammateContext.js'
+import { textBeforeCutOff } from '../../utils/queryHelpers.js'
 import { getTokenCountFromUsage } from '../../utils/tokens.js'
 import { EXIT_PLAN_MODE_V2_TOOL_NAME } from '../ExitPlanModeTool/constants.js'
 import { AGENT_TOOL_NAME, LEGACY_AGENT_TOOL_NAME } from './constants.js'
@@ -314,6 +315,11 @@ export function finalizeAgentTool(
         break
       }
     }
+  }
+
+  const earlier = textBeforeCutOff(agentMessages)
+  if (earlier && content[0]?.type === 'text') {
+    content = [{ ...content[0], text: earlier + content[0].text }, ...content.slice(1)]
   }
 
   const totalTokens = getTokenCountFromUsage(lastAssistantMessage.message.usage)

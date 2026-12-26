@@ -535,7 +535,8 @@ export function getRetryDelay(
 ): number {
   if (retryAfterHeader) {
     const seconds = parseInt(retryAfterHeader, 10)
-    if (!isNaN(seconds)) {
+    // 0 would use up every retry at once
+    if (seconds > 0) {
       return seconds * 1000
     }
   }

@@ -3666,6 +3666,8 @@ export function REPL({
       setCursorOffset: () => {},
       clearBuffer: () => {},
       resetHistory: () => {}
+    }, undefined, {
+      fromKeybinding: true
     });
   }, []);
   const handleExit = useCallback(async () => {

@@ -1,3 +1,4 @@
+import { diffArrays } from 'diff'
 import { chmodSync, writeFileSync as fsWriteFileSync } from 'fs'
 import { realpath, stat } from 'fs/promises'
 import { homedir } from 'os'
@@ -86,15 +87,60 @@ export function writeTextContent(
   content: string,
   encoding: BufferEncoding,
   endings: LineEndingType,
+  // The file as it was, when editing it: a mix of line endings is then kept
+  original = '',
 ): void {
   let toWrite = content
-  if (endings === 'CRLF') {
+  if (original.includes('\r\n') && /(?<!\r)\n/.test(original)) {
+    toWrite = keepLineEndings(original, content, endings)
+  } else if (endings === 'CRLF') {
     // Normalize any existing CRLF to LF first so a new_string that already
     // contains \r\n (raw model output) doesn't become \r\r\n after the join.
     toWrite = content.replaceAll('\r\n', '\n').split('\n').join('\r\n')
   }
 
   writeFileSyncAndFlush_DEPRECATED(filePath, toWrite, { encoding })
+}
+
+/** Unchanged lines keep their ending; new ones copy the line they replace or follow. */
+function keepLineEndings(
+  original: string,
+  content: string,
+  fallback: LineEndingType,
+): string {
+  const oldLines = original.split('\n')
+  // The last line has no ending
+  const oldEndings = oldLines
+    .slice(0, -1)
+    .map(line => (line.endsWith('\r') ? '\r\n' : '\n'))
+  const oldText = original.replaceAll('\r\n', '\n').split('\n')
+  const newText = content.replaceAll('\r\n', '\n').split('\n')
+  // Without a result (too many changes), lines are matched by position
+  const changes = diffArrays(oldText, newText, { timeout: 1000 }) ?? [
+    { removed: true, added: false, count: oldText.length },
+    { removed: false, added: true, count: newText.length },
+  ]
+
+  let result = ''
+  let ending = oldEndings[0] ?? (fallback === 'CRLF' ? '\r\n' : '\n')
+  let oldIndex = 0
+  let newIndex = 0
+  let replaced: string[] = []
+  for (const { added, removed, count = 0 } of changes) {
+    if (removed) {
+      replaced = oldEndings.slice(oldIndex, oldIndex + count)
+      oldIndex += count
+      continue
+    }
+    for (let i = 0; i < count; i++) {
+      ending = (added ? replaced[i] : oldEndings[oldIndex + i]) ?? ending
+      result += newText[newIndex++]
+      if (newIndex < newText.length) result += ending
+    }
+    if (!added) oldIndex += count
+    replaced = []
+  }
+  return result
 }
 
 export function detectFileEncoding(filePath: string): BufferEncoding {

@@ -868,7 +868,7 @@ export async function countWorktreeChanges({
   // Made by a hook, so we don't know which branch it would delete
   if (!worktreeBranch) return null
   const [status, revList] = await Promise.all([
-    execFileNoThrowWithCwd(gitExe(), ['status', '--porcelain'], {
+    execFileNoThrowWithCwd(gitExe(), ['status', '--porcelain', '--untracked-files=normal'], {
       cwd: worktreePath,
     }),
     execFileNoThrowWithCwd(
@@ -1186,12 +1186,12 @@ export async function cleanupStaleAgentWorktrees(
     const [status, unpushed] = await Promise.all([
       execFileNoThrowWithCwd(
         gitExe(),
-        ['--no-optional-locks', 'status', '--porcelain', '-uno'],
+        ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'],
         { cwd: worktreePath },
       ),
       execFileNoThrowWithCwd(
         gitExe(),
-        ['rev-list', '--max-count=1', 'HEAD', '--not', '--remotes'],
+        ['rev-list', '--max-count=1', 'HEAD', '--not', '--remotes', '--'],
         { cwd: worktreePath },
       ),
     ])
@@ -1231,7 +1231,7 @@ export async function hasWorktreeChanges(
   headCommit: string,
 ): Promise<boolean> {
   const { code: statusCode, stdout: statusOutput } =
-    await execFileNoThrowWithCwd(gitExe(), ['status', '--porcelain'], {
+    await execFileNoThrowWithCwd(gitExe(), ['status', '--porcelain', '--untracked-files=normal'], {
       cwd: worktreePath,
     })
   if (statusCode !== 0) {

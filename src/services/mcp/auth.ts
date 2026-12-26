@@ -852,7 +852,29 @@ async function performMCPXaaAuth(
   }
 }
 
+/** Logs in to a server. If that fails or is cancelled, the old login is kept. */
 export async function performMCPOAuthFlow(
+  ...args: Parameters<typeof runMCPOAuthFlow>
+): Promise<void> {
+  const [serverName, serverConfig] = args
+  const storage = getSecureStorage()
+  const serverKey = getServerKey(serverName, serverConfig)
+  const previous = storage.read()?.mcpOAuth?.[serverKey]
+  try {
+    await runMCPOAuthFlow(...args)
+  } catch (error) {
+    if (previous?.accessToken) {
+      const data = storage.read() || {}
+      storage.update({
+        ...data,
+        mcpOAuth: { ...data.mcpOAuth, [serverKey]: previous },
+      })
+    }
+    throw error
+  }
+}
+
+async function runMCPOAuthFlow(
   serverName: string,
   serverConfig: McpSSEServerConfig | McpHTTPServerConfig,
   onAuthorizationUrl: (url: string) => void,

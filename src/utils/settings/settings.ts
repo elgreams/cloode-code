@@ -207,7 +207,7 @@ export function parseSettingsFile(path: string): {
  * Removes only the values that failed validation, so that one typo doesn't also
  * switch off the file's deny rules and hooks.
  */
-function withoutInvalidValues(
+export function withoutInvalidValues(
   data: unknown,
   error: z.ZodError,
 ): SettingsJson | null {
@@ -216,6 +216,12 @@ function withoutInvalidValues(
   for (let round = 0; round < 10; round++) {
     // Last first, so that removing an array item doesn't shift the others
     for (const issue of [...error.issues].reverse()) {
+      // Unknown keys, such as a misspelled hook event, are listed by name
+      if (issue.code === 'unrecognized_keys') {
+        const parent = issue.path.reduce<any>((v, key) => v?.[key], copy)
+        for (const key of issue.keys) if (parent) delete parent[key]
+        continue
+      }
       const parents: Record<PropertyKey, unknown>[] = [copy]
       for (const key of issue.path) {
         const next = parents.at(-1)![key]
@@ -757,7 +763,8 @@ function loadSettingsFromDisk(): SettingsWithErrors {
           if (result.success) {
             policySettings = result.data
           } else {
-            // Remote exists but is invalid — surface errors even as we fall through
+            // Keep the valid parts, or the next source if there are none
+            policySettings = withoutInvalidValues(remoteSettings, result.error)
             policyErrors.push(
               ...formatZodError(result.error, 'remote managed settings'),
             )

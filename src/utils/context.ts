@@ -2,7 +2,7 @@
 import { CONTEXT_1M_BETA_HEADER } from '../constants/betas.js'
 import { getGlobalConfig } from './config.js'
 import { isEnvTruthy } from './envUtils.js'
-import { getCanonicalName } from './model/model.js'
+import { getCanonicalName, isClaude5OrLater } from './model/model.js'
 import { getRegistryModel } from './model/modelRegistry.js'
 
 // Model context window size (200k tokens for all models right now)
@@ -52,8 +52,7 @@ export function modelSupports1M(model: string): boolean {
     canonical.includes('opus-4-6') ||
     canonical.includes('opus-4-7') ||
     canonical.includes('opus-4-8') ||
-    canonical.includes('opus-5-5') ||
-    canonical.includes('fable')
+    isClaude5OrLater(canonical)
   )
 }
 
@@ -169,7 +168,7 @@ export function getModelMaxOutputTokens(model: string): {
 
   const m = getCanonicalName(model)
 
-  if (m.includes('opus-4-6') || m.includes('opus-5-5')) {
+  if (m.includes('opus-4-6') || isClaude5OrLater(m)) {
     defaultTokens = 64_000
     upperLimit = 128_000
   } else if (m.includes('sonnet-4-6')) {

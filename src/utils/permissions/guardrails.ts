@@ -408,8 +408,15 @@ function deleteReason(
 ): string | null {
   // `rm -rf $DIR/` deletes everything if DIR turns out to be empty
   if (target.includes(UNKNOWN)) {
-    return /^\/+\*?$/.test(target.replaceAll(UNKNOWN, ''))
-      ? 'This could delete everything on your computer if a variable in it is empty.'
+    const ifEmpty = target.replaceAll(UNKNOWN, '')
+    if (/^\/+\*?$/.test(ifEmpty)) {
+      return 'This could delete everything on your computer if a variable in it is empty.'
+    }
+    // Not bin or lib: build scripts often delete $OUT/bin
+    return /^\/+(?:usr|etc|var|home|root|boot|Users|System|Library|Applications)(?:\/+\*?)?$/.test(
+      ifEmpty,
+    )
+      ? `This could delete ${ifEmpty} if a variable in it is empty.`
       : null
   }
   if (target.startsWith('/dev/')) return null

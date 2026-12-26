@@ -332,7 +332,8 @@ export function translateChatStreamToAnthropic(
       let currentToolIndex = -1
       let inputTokens = 0
       let outputTokens = 0
-      let finishReason: unknown = 'stop'
+      let finishReason: unknown
+      let sawDone = false
 
       const closeBlock = () => {
         if (textOpen || toolOpen || thinkingOpen) {
@@ -405,6 +406,7 @@ export function translateChatStreamToAnthropic(
             }
             const payload = t.slice(5).trim()
             if (payload === '[DONE]') {
+              sawDone = true
               continue
             }
             let chunk: any
@@ -465,6 +467,13 @@ export function translateChatStreamToAnthropic(
         }
       }
 
+      if (!finishReason && !sawDone) {
+        // Cut off. Without a stop reason, the caller knows. A half-written tool
+        // call stays open so it doesn't run.
+        if (!toolOpen) closeBlock()
+        controller.close()
+        return
+      }
       closeBlock()
       enq('message_delta', {
         type: 'message_delta',

@@ -9,7 +9,7 @@ import type { QuerySource } from 'src/constants/querySource.js'
 import { logEvent } from 'src/services/analytics/index.js'
 import { getContentText } from 'src/utils/messages.js'
 import {
-  findCommand,
+  findSlashCommand,
   getCommandName,
   isBridgeSafeCommand,
   type LocalJSXCommandContext,
@@ -430,7 +430,7 @@ async function processUserInputBase(
   if (bridgeOrigin && inputString !== null && inputString.startsWith('/')) {
     const parsed = parseSlashCommand(inputString)
     const cmd = parsed
-      ? findCommand(parsed.commandName, context.options.commands)
+      ? findSlashCommand(parsed.commandName, context.options.commands)
       : undefined
     if (cmd) {
       if (isBridgeSafeCommand(cmd)) {

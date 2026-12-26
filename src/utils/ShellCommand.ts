@@ -1,3 +1,4 @@
+import { registerCleanup } from './cleanupRegistry.js'
 import type { ChildProcess } from 'child_process'
 import { stat } from 'fs/promises'
 import type { Readable } from 'stream'
@@ -120,6 +121,8 @@ class ShellCommandImpl implements ShellCommand {
   #timeoutId: NodeJS.Timeout | null = null
   #sizeWatchdog: NodeJS.Timeout | null = null
   #killedForSize = false
+  // Without this, commands keep running after cloode is stopped
+  #unregisterCleanup: (() => void) | null = null
   #maxOutputBytes: number
   #abortSignal: AbortSignal
   #onTimeoutCallback:
@@ -177,6 +180,15 @@ class ShellCommandImpl implements ShellCommand {
     }
 
     this.result = this.#createResultPromise()
+    this.#unregisterCleanup = registerCleanup(async () => {
+      const pid = this.#childProcess?.pid
+      if (this.#status !== 'running' || !pid) return
+      this.#status = 'killed'
+      // Wait, or cloode exits before the kill has happened
+      await new Promise<void>(resolve =>
+        treeKill(pid, 'SIGKILL', () => resolve()),
+      )
+    })
   }
 
   get status(): 'running' | 'backgrounded' | 'completed' | 'killed' {
@@ -289,6 +301,7 @@ class ShellCommandImpl implements ShellCommand {
   }
 
   async #handleExit(code: number): Promise<void> {
+    this.#unregisterCleanup?.()
     this.#cleanupListeners()
     if (this.#status === 'running' || this.#status === 'backgrounded') {
       this.#status = 'completed'

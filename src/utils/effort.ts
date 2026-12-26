@@ -1,4 +1,5 @@
 // biome-ignore-all assist/source/organizeImports: ANT-ONLY import markers must not be reordered
+import { isClaude5OrLater } from './model/model.js'
 import { isUltrathinkEnabled } from './thinking.js'
 import { getInitialSettings } from './settings/settings.js'
 import { isProSubscriber, isMaxSubscriber, isTeamSubscriber } from './auth.js'
@@ -79,9 +80,9 @@ export function modelSupportsEffort(model: string): boolean {
     m.includes('opus-4-6') ||
     m.includes('opus-4-7') ||
     m.includes('opus-4-8') ||
-    m.includes('opus-5-5') ||
     m.includes('sonnet-4-6') ||
-    m.includes('fable')
+    m.includes('fable') ||
+    isClaude5OrLater(m)
   ) {
     return true
   }
@@ -120,8 +121,8 @@ export function modelSupportsMaxEffort(model: string): boolean {
     m.includes('opus-4-6') ||
     m.includes('opus-4-7') ||
     m.includes('opus-4-8') ||
-    m.includes('opus-5-5') ||
-    m.includes('fable')
+    m.includes('fable') ||
+    (m.includes('opus') && isClaude5OrLater(m))
   ) {
     return true
   }

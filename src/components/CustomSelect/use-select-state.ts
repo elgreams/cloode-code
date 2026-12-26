@@ -48,6 +48,11 @@ export type SelectState<T> = {
   focusedValue: T | undefined
 
   /**
+   * Like focusedValue, but up to date even before the next render.
+   */
+  getFocusedValue: () => T | undefined
+
+  /**
    * 1-based index of the focused option in the full list.
    * Returns 0 if no option is focused.
    */
@@ -144,8 +149,8 @@ export function useSelectState<T>({
   })
 
   const selectFocusedOption = useCallback(() => {
-    setValue(navigation.focusedValue)
-  }, [navigation.focusedValue])
+    setValue(navigation.getFocusedValue())
+  }, [navigation.getFocusedValue])
 
   return {
     ...navigation,

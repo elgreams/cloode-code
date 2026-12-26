@@ -241,17 +241,16 @@ export function extractHostFromSource(
       return 'github.com'
 
     case 'git': {
-      // SSH format: user@HOST:path (e.g., git@github.com:owner/repo.git)
-      const sshMatch = source.url.match(/^[^@]+@([^:]+):/)
-      if (sshMatch?.[1]) {
-        return sshMatch[1]
+      if (source.url.includes('://')) {
+        try {
+          return new URL(source.url).hostname || null
+        } catch {
+          return null
+        }
       }
-      // HTTPS format: extract hostname from URL
-      try {
-        return new URL(source.url).hostname
-      } catch {
-        return null
-      }
+      // SSH format: user@HOST:path (e.g., git@github.com:owner/repo.git). Git
+      // takes everything before the first colon as the host.
+      return source.url.match(/^(?:[^:/]*@)?([^:/@]+):/)?.[1] ?? null
     }
 
     case 'url':

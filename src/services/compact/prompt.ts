@@ -302,6 +302,11 @@ export function getCompactPrompt(customInstructions?: string): string {
   return prompt
 }
 
+/** Some models leave out the tags, but a real summary is never this short. */
+export function looksLikeSummary(text: string): boolean {
+  return text.includes('<summary>') || text.length >= 1000
+}
+
 /**
  * Formats the compact summary by stripping the <analysis> drafting scratchpad
  * and replacing <summary> XML tags with readable section headers.
