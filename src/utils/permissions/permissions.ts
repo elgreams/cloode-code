@@ -9,7 +9,10 @@ import {
 import type { Tool, ToolPermissionContext, ToolUseContext } from '../../Tool.js'
 import { AGENT_TOOL_NAME } from '../../tools/AgentTool/constants.js'
 import { shouldUseSandbox } from '../../tools/BashTool/shouldUseSandbox.js'
-import { BASH_TOOL_NAME } from '../../tools/BashTool/toolName.js'
+import {
+  BASH_TOOL_NAME,
+  SANDBOX_AUTO_ALLOW_REASON,
+} from '../../tools/BashTool/toolName.js'
 import { POWERSHELL_TOOL_NAME } from '../../tools/PowerShellTool/toolName.js'
 import { REPL_TOOL_NAME } from '../../tools/REPLTool/constants.js'
 import type { AssistantMessage } from '../../types/message.js'
@@ -1290,7 +1293,11 @@ async function hasPermissionsToUseToolInner(
 
   // 1h. Guardrails: the few irreversible things that ask in every mode. A rule
   // for the specific command, e.g. Bash(sudo:*), opts out.
-  if (toolPermissionResult.behavior !== 'allow') {
+  if (
+    toolPermissionResult.behavior !== 'allow' ||
+    (toolPermissionResult.decisionReason?.type === 'other' &&
+      toolPermissionResult.decisionReason.reason === SANDBOX_AUTO_ALLOW_REASON)
+  ) {
     const reason = await getGuardrailReason(
       tool,
       input,

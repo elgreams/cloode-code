@@ -17,6 +17,7 @@ import {
 } from '../../utils/fsOperations.js'
 import { containsPathTraversal, getDirectoryForPath } from '../../utils/path.js'
 import {
+  canRunCode,
   allWorkingDirectories,
   checkEditableInternalPath,
   checkPathSafetyForAutoEdit,
@@ -921,7 +922,10 @@ function isPathAllowed(
     precomputedPathsToCheck,
   )
   if (isInWorkingDir) {
-    if (operationType === 'read' || context.mode === 'acceptEdits') {
+    if (
+      operationType === 'read' ||
+      (context.mode === 'acceptEdits' && !canRunCode(resolvedPath))
+    ) {
       return { allowed: true }
     }
   }

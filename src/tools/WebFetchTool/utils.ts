@@ -270,9 +270,11 @@ export async function getWithPermittedRedirects(
   if (depth > MAX_REDIRECTS) {
     throw new Error(`Too many redirects (exceeded ${MAX_REDIRECTS})`)
   }
+  // axios' own timeout doesn't stop a server that keeps sending a little
+  const deadline = AbortSignal.timeout(FETCH_TIMEOUT_MS)
   try {
     return await axios.get(url, {
-      signal,
+      signal: AbortSignal.any([signal, deadline]),
       timeout: FETCH_TIMEOUT_MS,
       maxRedirects: 0,
       responseType: 'arraybuffer',
@@ -283,6 +285,11 @@ export async function getWithPermittedRedirects(
       },
     })
   } catch (error) {
+    if (deadline.aborted && !signal.aborted) {
+      throw new Error(
+        `The page took longer than ${FETCH_TIMEOUT_MS / 1000} seconds to load`,
+      )
+    }
     if (
       axios.isAxiosError(error) &&
       error.response &&

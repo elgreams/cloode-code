@@ -22,7 +22,7 @@ import { getClaudeConfigHomeDir, isEnvTruthy } from './envUtils.js'
 import { ConfigParseError, getErrnoCode } from './errors.js'
 import { writeFileSyncAndFlush_DEPRECATED } from './file.js'
 import { getFsImplementation } from './fsOperations.js'
-import { findCanonicalGitRoot } from './git.js'
+import { findCanonicalGitRoot, findGitRoot } from './git.js'
 import { safeParseJSON } from './json.js'
 import { stripBOM } from './jsonRead.js'
 import * as lockfile from './lockfile.js'
@@ -872,6 +872,15 @@ export function checkHasTrustDialogAccepted(): boolean {
   return (_trustAccepted ||= computeTrustDialogAccepted())
 }
 
+/**
+ * SECURITY: trusting a folder doesn't extend to other repos inside it, such as
+ * one that was just cloned there. Each repo needs its own confirmation.
+ */
+function getRepoRootKey(dir: string): string | null {
+  const root = findGitRoot(dir)
+  return root && normalizePathForConfigKey(root)
+}
+
 function computeTrustDialogAccepted(): boolean {
   // Check session-level trust (for home directory case where trust is not persisted)
   // When running from home dir, trust dialog is shown but acceptance is stored
@@ -893,8 +902,9 @@ function computeTrustDialogAccepted(): boolean {
   // Now check from current working directory and its parents
   // Normalize paths for consistent JSON key lookup
   let currentPath = normalizePathForConfigKey(getCwd())
+  const repoRoot = getRepoRootKey(getCwd())
 
-  // Traverse all parent directories
+  // Traverse all parent directories, up to the repo's own folder
   while (true) {
     const pathConfig = config.projects?.[currentPath]
     if (pathConfig?.hasTrustDialogAccepted) {
@@ -902,8 +912,7 @@ function computeTrustDialogAccepted(): boolean {
     }
 
     const parentPath = normalizePathForConfigKey(resolve(currentPath, '..'))
-    // Stop if we've reached the root (when parent is same as current)
-    if (parentPath === currentPath) {
+    if (parentPath === currentPath || currentPath === repoRoot) {
       break
     }
     currentPath = parentPath
@@ -922,10 +931,11 @@ function computeTrustDialogAccepted(): boolean {
 export function isPathTrusted(dir: string): boolean {
   const config = getGlobalConfig()
   let currentPath = normalizePathForConfigKey(resolve(dir))
+  const repoRoot = getRepoRootKey(dir)
   while (true) {
     if (config.projects?.[currentPath]?.hasTrustDialogAccepted) return true
     const parentPath = normalizePathForConfigKey(resolve(currentPath, '..'))
-    if (parentPath === currentPath) return false
+    if (parentPath === currentPath || currentPath === repoRoot) return false
     currentPath = parentPath
   }
 }

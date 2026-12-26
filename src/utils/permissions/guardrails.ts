@@ -34,6 +34,8 @@ export type GuardedCommand = {
   /** Directory the command runs in, as far as `cd` in the same line tells us */
   cwd: string
   reads: string[]
+  /** Words with unquoted wildcards, which the shell replaces by file names */
+  globs?: string[]
   writes: string[]
   /** Set by a reader that already knows this needs a yes */
   reason?: string
@@ -121,7 +123,21 @@ const WRAPPERS: Record<string, string[]> = {
   command: [],
   builtin: [],
   exec: ['-a'],
+  coproc: [],
+  busybox: [],
+  toybox: [],
+  caffeinate: ['-t', '-w'],
+  fakeroot: ['-l', '-i', '-s'],
+  unbuffer: [],
+  strace: ['-e', '-o', '-s', '-u', '-P', '-O', '-S', '-a', '-b', '-E', '-I', '-X'],
+  ltrace: ['-e', '-o', '-s', '-u', '-a', '-n', '-l', '-x'],
+  unshare: ['-R', '-w', '-S', '-G'],
+  taskset: [],
+  chroot: [],
+  flock: ['-w', '--timeout', '-E', '--conflict-exit-code'],
 }
+// These take something else before the command: a duration, a file, ...
+const FIRST_ARG_WRAPPERS = new Set(['timeout', 'taskset', 'chroot', 'flock'])
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
 const ROOT_WRAPPERS = new Set(['sudo', 'doas', 'gsudo', 'pkexec', 'su'])
 
@@ -132,30 +148,50 @@ export function programName(argv: string[]): string {
     : name
 }
 
-/** The command itself, plus whatever it wraps: `sudo env A=b rm x` → rm x. */
-function unwrap(argv: string[]): string[][] {
-  const layers = [argv]
-  let current = argv
-  for (let depth = 0; depth < 10; depth++) {
-    const valueFlags = WRAPPERS[programName(current)]
-    if (!valueFlags) break
-    let i = 1
-    while (i < current.length) {
-      const arg = current[i]!
-      if (arg === '--') {
-        i++
-        break
-      }
-      if (valueFlags.includes(arg)) i += 2
-      else if (arg.startsWith('-') || /^\w+=/.test(arg)) i++
-      else break
-    }
-    if (programName(current) === 'timeout') i++ // the duration
-    current = current.slice(i)
-    if (current.length === 0) break
-    layers.push(current)
+/** The commands that a command runs through its own arguments. */
+function wrapped(argv: string[]): string[][] {
+  const name = programName(argv)
+  if (name === 'find') {
+    return argv.flatMap((arg, i) => {
+      if (!/^-(?:exec|ok)(?:dir)?$/.test(arg)) return []
+      const rest = argv.slice(i + 1)
+      const end = rest.findIndex(a => a === ';' || a === '+')
+      return [end === -1 ? rest : rest.slice(0, end)]
+    })
   }
-  return layers
+  const valueFlags = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name]! : null
+  if (!valueFlags) return []
+  let i = 1
+  while (i < argv.length) {
+    const arg = argv[i]!
+    if (arg === '--') {
+      i++
+      break
+    }
+    const split =
+      name === 'env' ? /^(?:-\w*S|--split-string=?)([\s\S]*)$/.exec(arg) : null
+    if (split) {
+      return [['sh', '-c', [split[1], ...argv.slice(i + 1)].join(' ')]]
+    }
+    if (valueFlags.includes(arg)) i += 2
+    else if (arg.startsWith('-') || /^\w+=/.test(arg)) i++
+    else break
+  }
+  if (FIRST_ARG_WRAPPERS.has(name)) i++
+  const rest = argv.slice(i)
+  // `flock file -c 'command'`
+  return [name === 'flock' && rest[0] === '-c' ? ['sh', ...rest] : rest]
+}
+
+/** The command itself, plus whatever it wraps: `sudo env A=b rm x` → rm x. */
+function unwrap(argv: string[], depth = 0): string[][] {
+  if (depth >= 10) return [argv]
+  return [
+    argv,
+    ...wrapped(argv)
+      .filter(inner => inner.length > 0)
+      .flatMap(inner => unwrap(inner, depth + 1)),
+  ]
 }
 
 function parse(command: string): TsNode | null {
@@ -218,6 +254,7 @@ function collect(
 
     if (node.type === 'command' || node.type === 'declaration_command') {
       const argv: string[] = []
+      const globs: string[] = []
       for (const child of node.children) {
         if (!child) continue
         if (
@@ -228,10 +265,13 @@ function collect(
         ) {
           continue
         }
-        argv.push(resolveWord(child.text, cwd, vars))
+        const word = resolveWord(child.text, cwd, vars)
+        argv.push(word)
+        const unquoted = child.text.replace(/\\.|'[^']*'|"[^"]*"/gs, '')
+        if (/[*?[]|\{[^}]*,/.test(unquoted)) globs.push(word)
       }
       for (const layer of unwrap(argv)) {
-        found.push({ argv: layer, cwd, ...redirects })
+        found.push({ argv: layer, cwd, globs, ...redirects })
         const name = programName(layer)
         const script =
           name === 'eval'
@@ -488,14 +528,23 @@ export function deletesFiles(argv: string[]): boolean {
 export function writtenPaths({ argv, writes }: GuardedCommand): string[] {
   const name = programName(argv)
   const args = argv.slice(1)
-  if (name === 'tee' || name === 'touch' || name === 'mv' || DELETERS.has(name)) {
+  if (name === 'tee' || name === 'touch' || DELETERS.has(name)) {
     return [...writes, ...operands(args)]
+  }
+  if (name === 'mv' || WRITERS.has(name)) {
+    const t = args.findIndex(a => /^(?:-t|--target-directory)(?:=|$)/.test(a))
+    const target = args[t]?.split('=')[1] ?? (t === -1 ? undefined : args[t + 1])
+    const files = operands(args).filter(a => a !== target)
+    const to = target ?? files.pop()
+    if (to === undefined) return writes
+    // If the target is a folder, the file inside it is what gets written
+    const inside = files.map(f => `${to}/${f.split(/[/\\]/).findLast(Boolean)}`)
+    return [...writes, to, ...inside, ...(name === 'mv' ? files : [])]
   }
   if (name === 'find' && deletesFiles(argv)) {
     const firstFlag = args.findIndex(a => /^[-(!]/.test(a))
     return [...writes, ...args.slice(0, firstFlag)]
   }
-  if (WRITERS.has(name)) return [...writes, ...operands(args).slice(-1)]
   if (
     name === 'sed' &&
     args.some(a => /^(?:-[a-zA-Z]*i|--in-place)/.test(a))

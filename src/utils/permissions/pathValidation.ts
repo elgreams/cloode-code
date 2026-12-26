@@ -12,6 +12,7 @@ import { containsPathTraversal } from '../path.js'
 import { SandboxManager } from '../sandbox/sandbox-adapter.js'
 import { containsVulnerableUncPath } from '../shell/readOnlyCommandValidation.js'
 import {
+  canRunCode,
   checkEditableInternalPath,
   checkPathSafetyForAutoEdit,
   checkReadableInternalPath,
@@ -204,7 +205,10 @@ export function isPathAllowed(
     precomputedPathsToCheck,
   )
   if (isInWorkingDir) {
-    if (operationType === 'read' || context.mode === 'acceptEdits') {
+    if (
+      operationType === 'read' ||
+      (context.mode === 'acceptEdits' && !canRunCode(resolvedPath))
+    ) {
       return { allowed: true }
     }
     // Write/create without acceptEdits mode falls through to check allow rules

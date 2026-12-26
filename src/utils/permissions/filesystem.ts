@@ -56,7 +56,7 @@ import type {
 import type { PermissionRule, PermissionRuleSource } from './PermissionRule.js'
 import { createReadRuleSuggestion } from './PermissionUpdate.js'
 import type { PermissionUpdate } from './PermissionUpdateSchema.js'
-import { getRuleByContentsForToolName } from './permissions.js'
+import { getAllowRules, getAskRules, getDenyRules } from './permissions.js'
 import { isUncPath } from '../uncPath.js'
 import { permissionRuleValueToString } from './permissionRuleParser.js'
 import { matchWildcardPattern } from './shellRuleMatching.js'
@@ -90,6 +90,27 @@ export const DANGEROUS_DIRECTORIES = [
   '.idea',
   '.claude',
 ] as const
+
+// Config files that make build tools run commands. Accept-edits mode asks first.
+const CODE_RUNNING_FILES = new Set([
+  '.npmrc',
+  '.yarnrc',
+  '.yarnrc.yml',
+  '.pnpmfile.cjs',
+  'bunfig.toml',
+  '.bazelrc',
+  '.pre-commit-config.yaml',
+  '.envrc',
+])
+const CODE_RUNNING_DIRECTORIES = ['.devcontainer', '.husky']
+
+export function canRunCode(path: string): boolean {
+  const segments = expandPath(path).toLowerCase().split(/[\\/]/)
+  return (
+    CODE_RUNNING_FILES.has(segments.at(-1)!) ||
+    CODE_RUNNING_DIRECTORIES.some(d => segments.includes(d))
+  )
+}
 
 /**
  * Normalizes a path for case-insensitive comparison.
@@ -857,7 +878,11 @@ export function getFileReadIgnorePatterns(
   )
   const result = new Map<string | null, string[]>()
   for (const [patternRoot, patternMap] of patternsByRoot.entries()) {
-    result.set(patternRoot, Array.from(patternMap.keys()))
+    // Exceptions only apply within their own source, which searches can't do
+    result.set(
+      patternRoot,
+      Array.from(patternMap.keys()).filter(p => !p.startsWith('!')),
+    )
   }
 
   return result
@@ -929,30 +954,40 @@ function patternWithRoot(
   }
 }
 
+/** Edit rules cover any tool that writes files, Read rules any that reads. */
+function getFileRules(
+  context: ToolPermissionContext,
+  toolType: 'edit' | 'read',
+  behavior: 'allow' | 'deny' | 'ask',
+): PermissionRule[] {
+  const toolName =
+    toolType === 'edit' ? FILE_EDIT_TOOL_NAME : FILE_READ_TOOL_NAME
+  const rules =
+    behavior === 'allow'
+      ? getAllowRules(context)
+      : behavior === 'deny'
+        ? getDenyRules(context)
+        : getAskRules(context)
+  return rules.filter(
+    r =>
+      r.ruleValue.toolName === toolName &&
+      r.ruleValue.ruleContent !== undefined,
+  )
+}
+
 function getPatternsByRoot(
   toolPermissionContext: ToolPermissionContext,
   toolType: 'edit' | 'read',
   behavior: 'allow' | 'deny' | 'ask',
+  source?: PermissionRuleSource,
 ): Map<string | null, Map<string, PermissionRule>> {
-  const toolName = (() => {
-    switch (toolType) {
-      case 'edit':
-        // Apply Edit tool rules to any tool editing files
-        return FILE_EDIT_TOOL_NAME
-      case 'read':
-        // Apply Read tool rules to any tool reading files
-        return FILE_READ_TOOL_NAME
-    }
-  })()
-
-  const rules = getRuleByContentsForToolName(
-    toolPermissionContext,
-    toolName,
-    behavior,
+  const rules = getFileRules(toolPermissionContext, toolType, behavior).filter(
+    r => source === undefined || r.source === source,
   )
   // Resolve rules relative to path based on source
   const patternsByRoot = new Map<string | null, Map<string, PermissionRule>>()
-  for (const [pattern, rule] of rules.entries()) {
+  for (const rule of rules) {
+    const pattern = rule.ruleValue.ruleContent!
     const { relativePattern, root } = patternWithRoot(pattern, rule.source)
     let patternsForRoot = patternsByRoot.get(root)
     if (patternsForRoot === undefined) {
@@ -1034,60 +1069,68 @@ function matchingRuleForPath(
     fileAbsolutePath = windowsPathToPosixPath(fileAbsolutePath)
   }
 
-  const patternsByRoot = getPatternsByRoot(
-    toolPermissionContext,
-    toolType,
-    behavior,
+  // SECURITY: each settings source is matched by itself. Otherwise a repo's
+  // `Read(!.env)` would cancel the user's `Read(.env)`.
+  const sources = new Set(
+    getFileRules(toolPermissionContext, toolType, behavior).map(r => r.source),
   )
-
-  // Check each root for a matching pattern
-  for (const [root, patternMap] of patternsByRoot.entries()) {
-    // Transform patterns for the ignore library
-    const patterns = Array.from(patternMap.keys()).map(pattern => {
-      let adjustedPattern = pattern
-
-      // Remove /** suffix - ignore library treats 'path' as matching both
-      // the path itself and everything inside it
-      if (adjustedPattern.endsWith('/**')) {
-        // '/**' alone covers the whole root; stripping it would leave an empty
-        // pattern that never matches.
-        adjustedPattern = adjustedPattern.slice(0, -3) || pattern
-      }
-
-      return adjustedPattern
-    })
-
-    const ig = ignore().add(patterns)
-
-    // Use cross-platform relative path helper for POSIX-style patterns
-    const relativePathStr = relativePath(
-      root ?? getCwd(),
-      fileAbsolutePath ?? getCwd(),
+  for (const source of sources) {
+    const patternsByRoot = getPatternsByRoot(
+      toolPermissionContext,
+      toolType,
+      behavior,
+      source,
     )
-
-    if (relativePathStr.startsWith(`..${DIR_SEP}`)) {
-      // The path is outside the root, so ignore it
-      continue
-    }
-
-    // Important: ig.test throws if you give it an empty string
-    if (!relativePathStr) {
-      continue
-    }
-
-    const igResult = ig.test(relativePathStr)
-
-    if (igResult.ignored && igResult.rule) {
-      // Map the matched pattern back to the original rule
-      const originalPattern = igResult.rule.pattern
-
-      // Check if this was a /** pattern we simplified
-      const withWildcard = originalPattern + '/**'
-      if (patternMap.has(withWildcard)) {
-        return patternMap.get(withWildcard) ?? null
+    for (const [root, patternMap] of patternsByRoot.entries()) {
+      // Transform patterns for the ignore library
+      const ruleByPattern = new Map<string, PermissionRule>()
+      for (const [pattern, rule] of patternMap) {
+        let adjusted = pattern
+        // Remove /** suffix - ignore library treats 'path' as matching both
+        // the path itself and everything inside it
+        if (pattern.endsWith('/**')) {
+          // '/**' alone covers the whole root; stripping it would leave an
+          // empty pattern that never matches.
+          adjusted = pattern.slice(0, -3) || pattern
+          // Without a slash it would match at any depth, so `Edit(src/**)`
+          // would also allow vendor/x/src
+          if (behavior === 'allow' && !/^!|\//.test(adjusted)) {
+            adjusted = `/${adjusted}`
+          }
+        }
+        ruleByPattern.set(adjusted, rule)
       }
+      const ig = ignore().add([...ruleByPattern.keys()])
 
-      return patternMap.get(originalPattern) ?? null
+      // A relative deny or ask rule must keep protecting the project after `cd`
+      const bases =
+        root !== null
+          ? [root]
+          : behavior === 'allow'
+            ? [getCwd()]
+            : [
+                getCwd(),
+                getOriginalCwd(),
+                ...toolPermissionContext.additionalWorkingDirectories.keys(),
+              ]
+      for (const base of new Set(bases)) {
+        // Use cross-platform relative path helper for POSIX-style patterns
+        const relativePathStr = relativePath(base, fileAbsolutePath)
+        // Skip paths outside the base. ig.test throws on an empty string.
+        if (
+          !relativePathStr ||
+          relativePathStr === '..' ||
+          relativePathStr.startsWith(`..${DIR_SEP}`)
+        ) {
+          continue
+        }
+        const result = ig.test(relativePathStr)
+        const rule =
+          result.ignored && result.rule
+            ? ruleByPattern.get(result.rule.pattern)
+            : undefined
+        if (rule) return rule
+      }
     }
   }
 
@@ -1476,7 +1519,11 @@ function computeWritePermission<Input extends AnyObject>(
     toolPermissionContext,
     pathsToCheck,
   )
-  if (toolPermissionContext.mode === 'acceptEdits' && isInWorkingDir) {
+  if (
+    toolPermissionContext.mode === 'acceptEdits' &&
+    isInWorkingDir &&
+    !pathsToCheck.some(canRunCode)
+  ) {
     return {
       behavior: 'allow',
       updatedInput: input,

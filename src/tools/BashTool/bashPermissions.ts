@@ -77,6 +77,7 @@ import { checkPermissionMode } from './modeValidation.js'
 import { checkPathConstraints } from './pathValidation.js'
 import { checkSedConstraints } from './sedValidation.js'
 import { shouldUseSandbox } from './shouldUseSandbox.js'
+import { SANDBOX_AUTO_ALLOW_REASON } from './toolName.js'
 
 // DCE cliff: Bun's feature() evaluator has a per-function complexity budget.
 // bashToolHasPermission is right at the limit. `import { X as Y }` aliases
@@ -1353,7 +1354,7 @@ function checkSandboxAutoAllow(
     updatedInput: input,
     decisionReason: {
       type: 'other',
-      reason: 'Auto-allowed with sandbox (autoAllowBashIfSandboxed enabled)',
+      reason: SANDBOX_AUTO_ALLOW_REASON,
     },
   }
 }

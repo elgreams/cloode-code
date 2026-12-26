@@ -47,7 +47,7 @@ import { checkReadOnlyConstraints } from './readOnlyValidation.js';
 import { parseSedEditCommand } from './sedEditParser.js';
 import { shouldUseSandbox } from './shouldUseSandbox.js';
 import { losesBytes, NOT_UTF8_MESSAGE } from '../../utils/fileRead.js';
-import { findDeniedCommand, findRunsOrDeletes } from './strictRules.js';
+import { findCommandRule, findRunsOrDeletes, ruleOf, teeWritesElsewhere } from './strictRules.js';
 import { BASH_TOOL_NAME } from './toolName.js';
 import { BackgroundHint, renderToolResultMessage, renderToolUseErrorMessage, renderToolUseMessage, renderToolUseProgressMessage, renderToolUseQueuedMessage } from './UI.js';
 import { buildImageToolResult, isImageOutput, resetCwdIfOutsideProject, resizeShellImageOutput, stdErrAppendShellResetMessage, stripEmptyLines } from './utils.js';
@@ -548,9 +548,23 @@ export const BashTool = buildTool({
   },
   async checkPermissions(input, context): Promise<PermissionResult> {
     const permissions = context.getAppState().toolPermissionContext;
-    const denied = await findDeniedCommand(input.command, permissions);
+    const denied = await findCommandRule(input.command, permissions, 'deny');
     if (denied) return denied;
     const result = await bashToolHasPermission(input, context);
+    if (result.behavior === 'deny') return result;
+    const ask = ruleOf(result, 'ask') ? null : await findCommandRule(input.command, permissions, 'ask');
+    if (ask) return ask;
+    if (result.behavior === 'allow' && (await teeWritesElsewhere(input.command, permissions))) {
+      const reason = 'This writes a file outside the project, or one that needs approval.';
+      return {
+        behavior: 'ask',
+        message: reason,
+        decisionReason: {
+          type: 'other',
+          reason
+        }
+      };
+    }
     if (result.behavior === 'allow' && (await findRunsOrDeletes(input.command, permissions))) {
       return {
         behavior: 'ask',

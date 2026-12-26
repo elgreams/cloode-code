@@ -1354,11 +1354,11 @@ function matchesPattern(matchQuery: string, matcher: string): boolean {
     return true
   }
   // Check if it's a simple string or pipe-separated list (no regex special chars except |)
-  if (/^[a-zA-Z0-9_|]+$/.test(matcher)) {
-    // Handle pipe-separated exact matches
-    if (matcher.includes('|')) {
+  if (/^\w+(?: *[|,] *\w+)*$/.test(matcher)) {
+    // Handle exact matches separated by pipes or commas
+    if (/[|,]/.test(matcher)) {
       const patterns = matcher
-        .split('|')
+        .split(/[|,]/)
         .map(p => normalizeLegacyToolName(p.trim()))
       return patterns.includes(matchQuery)
     }

@@ -41,7 +41,8 @@ import { interpretCommandResult } from './commandSemantics.js';
 import { powershellToolHasPermission } from './powershellPermissions.js';
 import { getDefaultTimeoutMs, getMaxTimeoutMs, getPrompt } from './prompt.js';
 import { hasSyncSecurityConcerns, isReadOnlyCommand, resolveToCanonical } from './readOnlyValidation.js';
-import { findDeniedCommand } from './strictRules.js';
+import { findCommandRule } from './strictRules.js';
+import { ruleOf } from '../BashTool/strictRules.js';
 import { getCwd } from '../../utils/cwd.js';
 import { readAllCommands } from '../../utils/permissions/guardrails.js';
 import { matchWildcardPattern, permissionRuleExtractPrefix } from '../../utils/permissions/shellRuleMatching.js';
@@ -390,9 +391,12 @@ export const PowerShellTool = buildTool({
     };
   },
   async checkPermissions(input: PowerShellToolInput, context: Parameters<Tool['checkPermissions']>[1]): Promise<PermissionResult> {
-    const denied = await findDeniedCommand(input.command, context.getAppState().toolPermissionContext);
+    const permissions = context.getAppState().toolPermissionContext;
+    const denied = await findCommandRule(input.command, permissions, 'deny');
     if (denied) return denied;
-    return await powershellToolHasPermission(input, context);
+    const result = await powershellToolHasPermission(input, context);
+    if (result.behavior === 'deny' || ruleOf(result, 'ask')) return result;
+    return (await findCommandRule(input.command, permissions, 'ask')) ?? result;
   },
   renderToolUseMessage,
   renderToolUseProgressMessage,
