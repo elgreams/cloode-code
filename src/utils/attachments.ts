@@ -19,7 +19,10 @@ import { FileTooLargeError, readFileInRange } from './readFileInRange.js'
 import { expandPath } from './path.js'
 import { countCharInString } from './stringUtils.js'
 import { count, uniq } from './array.js'
-import { getFsImplementation } from './fsOperations.js'
+import {
+  getFsImplementation,
+  getPathsForPermissionCheck,
+} from './fsOperations.js'
 import { readdir, stat } from 'fs/promises'
 import type { IDESelection } from '../hooks/useIdeSelection.js'
 import { TODO_WRITE_TOOL_NAME } from '../tools/TodoWriteTool/constants.js'
@@ -3987,11 +3990,9 @@ function isFileReadDenied(
   filePath: string,
   toolPermissionContext: ToolPermissionContext,
 ): boolean {
-  const denyRule = matchingRuleForInput(
-    filePath,
-    toolPermissionContext,
-    'read',
-    'deny',
+  // A repo can ship a harmless-looking name that links to a denied file
+  return getPathsForPermissionCheck(filePath).some(
+    path =>
+      matchingRuleForInput(path, toolPermissionContext, 'read', 'deny') !== null,
   )
-  return denyRule !== null
 }

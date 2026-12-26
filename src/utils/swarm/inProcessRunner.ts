@@ -1096,7 +1096,7 @@ export async function runInProcessTeammate(
             userContext: {},
             systemContext: {},
             toolUseContext: isolatedContext,
-            forkContextMessages: [],
+            forkContextMessages: allMessages,
           },
           true, // suppressFollowUpQuestions
           undefined, // customInstructions

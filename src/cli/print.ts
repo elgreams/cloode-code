@@ -61,6 +61,7 @@ import {
 import { externalMetadataToAppState } from 'src/state/onChangeAppState.js'
 import { getInMemoryErrors, logError, logMCPDebug } from 'src/utils/log.js'
 import {
+  flushStdout,
   writeToStdout,
   registerProcessOutputErrorHandlers,
 } from 'src/utils/process.js'
@@ -126,6 +127,7 @@ import type {
   SDKControlResponse,
   SDKControlMcpSetServersResponse,
   SDKControlReloadPluginsResponse,
+  StdinMessage,
 } from 'src/entrypoints/sdk/controlTypes.js'
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import type { PermissionMode as InternalPermissionMode } from 'src/types/permissions.js'
@@ -432,12 +434,19 @@ export function joinPromptValues(values: PromptValue[]): PromptValue {
   return values.flatMap(toBlocks)
 }
 
+function startsWithSlash(value: PromptValue): boolean {
+  return toBlocks(value).some(
+    b => b.type === 'text' && b.text.trimStart().startsWith('/'),
+  )
+}
+
 /**
  * Whether `next` can be batched into the same ask() call as `head`. Only
  * prompt-mode commands batch, and only when the workload tag matches (so the
  * combined turn is attributed correctly) and the isMeta flag matches (so a
  * proactive tick can't merge into a user prompt and lose its hidden-in-
  * transcript marking when the head is spread over the merged command).
+ * Slash commands go alone, or they would take the other prompts as arguments.
  */
 export function canBatchWith(
   head: QueuedCommand,
@@ -447,7 +456,11 @@ export function canBatchWith(
     next !== undefined &&
     next.mode === 'prompt' &&
     next.workload === head.workload &&
-    next.isMeta === head.isMeta
+    next.isMeta === head.isMeta &&
+    next.skipSlashCommands === head.skipSlashCommands &&
+    next.bridgeOrigin === head.bridgeOrigin &&
+    !startsWithSlash(head.value) &&
+    !startsWithSlash(next.value)
   )
 }
 
@@ -485,6 +498,7 @@ export async function runHeadless(
     enableAuthStatus: boolean | undefined
     agent: string | undefined
     workload: string | undefined
+    strictMcpConfig?: boolean
     setupTrigger?: 'init' | 'maintenance' | undefined
     sessionStartHooksPromise?: ReturnType<typeof processSessionStartHooks>
     setSDKStatus?: (status: SDKStatus) => void
@@ -967,9 +981,17 @@ export async function runHeadless(
     await extractMemoriesModule!.drainPendingExtraction()
   }
 
+  await flushStdout(30_000)
+
   gracefulShutdownSync(
     lastMessage?.type === 'result' && lastMessage?.is_error ? 1 : 0,
   )
+}
+
+/** How long -p waits for background commands after its last answer. */
+function getShellWaitLimitMs(): number {
+  const ms = Number(process.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS)
+  return ms > 0 ? ms : 10 * 60_000
 }
 
 function runHeadlessStreaming(
@@ -1003,6 +1025,7 @@ function runHeadlessStreaming(
     setSDKStatus?: (status: SDKStatus) => void
     promptSuggestions?: boolean | undefined
     workload?: string | undefined
+    strictMcpConfig?: boolean
   },
   turnInterruptionState?: TurnInterruptionState,
 ): AsyncIterable<StdoutMessage> {
@@ -1015,6 +1038,7 @@ function runHeadlessStreaming(
     | undefined
   let inputClosed = false
   let shutdownPromptInjected = false
+  let shellWaitStart: number | undefined
   let heldBackResult: StdoutMessage | null = null
   let abortController: AbortController | undefined
   // Same queue sendRequest() enqueues to — one FIFO for everything.
@@ -1028,7 +1052,7 @@ function runHeadlessStreaming(
     if (abortController && !abortController.signal.aborted) {
       abortController.abort()
     }
-    void gracefulShutdown(0)
+    void gracefulShutdown(130)
   }
   process.on('SIGINT', sigintHandler)
 
@@ -1542,6 +1566,9 @@ function runHeadlessStreaming(
     sdkServersChanged: false,
   })
 
+  // What the SDK host last asked for, kept when plugins are reloaded
+  let hostMcpServers: Record<string, McpServerConfigForProcessTransport> = {}
+
   function applyMcpServerChanges(
     servers: Record<string, McpServerConfigForProcessTransport>,
   ): Promise<{
@@ -1787,11 +1814,26 @@ function runHeadlessStreaming(
   // Nested: needs closure access to sdkMcpConfigs, applyMcpServerChanges,
   // updateSdkMcp.
   async function applyPluginMcpDiff(): Promise<void> {
+    // Startup loads no discovered servers in these modes, so neither do we
+    if (options.strictMcpConfig || isBareMode()) return
     const { servers: newConfigs } = await getAllMcpConfigs()
+    // main.tsx connects its own servers, so don't start those again
+    const alreadyRunning = new Map(
+      getAppState()
+        .mcp.clients.filter(c => !(c.name in dynamicMcpState.configs))
+        .map(c => [c.name, c.config]),
+    )
     const supportedConfigs: Record<string, McpServerConfigForProcessTransport> =
       {}
     for (const [name, config] of Object.entries(newConfigs)) {
       const type = config.type
+      const running = alreadyRunning.get(name)
+      if (
+        isMcpServerDisabled(name) ||
+        (running && areMcpConfigsEqual(running, config))
+      ) {
+        continue
+      }
       if (
         type === undefined ||
         type === 'stdio' ||
@@ -1807,8 +1849,10 @@ function runHeadlessStreaming(
         supportedConfigs[name] = config
       }
     }
-    const { response, sdkServersChanged } =
-      await applyMcpServerChanges(supportedConfigs)
+    const { response, sdkServersChanged } = await applyMcpServerChanges({
+      ...supportedConfigs,
+      ...hostMcpServers,
+    })
     if (sdkServersChanged) {
       void updateSdkMcp()
     }
@@ -2149,6 +2193,8 @@ function runHeadlessStreaming(
               prompt: input,
               promptUuid: cmd.uuid,
               isMeta: cmd.isMeta,
+              skipSlashCommands: cmd.skipSlashCommands,
+              bridgeOrigin: cmd.bridgeOrigin,
               cwd: cwd(),
               tools: allTools,
               verbose: options.verbose,
@@ -2383,20 +2429,32 @@ function runHeadlessStreaming(
         // exists at useBackgroundTaskNavigation.ts:55 for the same reason;
         // L1839 above is already narrower (type === 'local_agent') so it
         // doesn't hit this.
+        //
+        // A command like a dev server never ends, so once there's no more
+        // input, stop waiting for shells after a while. Exiting stops them.
         waitingForAgents = false
         {
+          const shellWaitOver =
+            inputClosed &&
+            shellWaitStart !== undefined &&
+            Date.now() - shellWaitStart > getShellWaitLimitMs()
           const state = getAppState()
           const hasRunningBg = getRunningTasks(state).some(
-            t => isBackgroundTask(t) && t.type !== 'in_process_teammate',
+            t =>
+              isBackgroundTask(t) &&
+              t.type !== 'in_process_teammate' &&
+              !(shellWaitOver && t.type === 'local_bash'),
           )
           const hasMainThreadQueued = peek(isMainThread) !== undefined
           if (hasRunningBg || hasMainThreadQueued) {
             waitingForAgents = true
             if (!hasMainThreadQueued) {
               runPhase = 'waiting_for_agents'
+              shellWaitStart ??= Date.now()
               // No commands ready yet, wait for tasks to complete
               await sleep(100)
             }
+            if (hasMainThreadQueued) shellWaitStart = undefined
             // Loop back to drain any newly queued commands
           }
         }
@@ -2810,7 +2868,10 @@ function runHeadlessStreaming(
   void (async () => {
     let initialized = false
     logForDiagnosticsNoPII('info', 'cli_message_loop_started')
-    for await (const message of structuredIO.structuredInput) {
+    let sessionEnded = false
+    const handleMessage = async (
+      message: StdinMessage | SDKMessage,
+    ): Promise<void> => {
       // Non-user events are handled inline (no queue). started→completed in
       // the same tick carries no information, so only fire completed.
       // control_response is reported by StructuredIO.processLine (which also
@@ -2856,7 +2917,8 @@ function runHeadlessStreaming(
           suggestionState.lastEmitted = null
           suggestionState.pendingSuggestion = null
           sendControlResponseSuccess(message)
-          break // exits for-await → falls through to inputClosed=true drain below
+          sessionEnded = true
+          return
         } else if (message.request.subtype === 'initialize') {
           // SDK MCP server names from the initialize message
           // Populated by both browser and ProcessTransport sessions
@@ -3050,9 +3112,9 @@ function runHeadlessStreaming(
           }
           sendControlResponseSuccess(message)
         } else if (message.request.subtype === 'mcp_set_servers') {
-          const { response, sdkServersChanged } = await applyMcpServerChanges(
-            message.request.servers,
-          )
+          hostMcpServers = message.request.servers
+          const { response, sdkServersChanged } =
+            await applyMcpServerChanges(hostMcpServers)
           sendControlResponseSuccess(message, response)
 
           // Connect SDK servers AFTER response to avoid deadlock
@@ -3921,7 +3983,9 @@ function runHeadlessStreaming(
                       value: content,
                       mode: 'prompt' as const,
                       uuid,
+                      // Allows only commands that are safe to run remotely
                       skipSlashCommands: true,
+                      bridgeOrigin: true,
                     })
                     void run()
                   },
@@ -4023,19 +4087,19 @@ function runHeadlessStreaming(
             `Unsupported control request subtype: ${(message.request as { subtype: string }).subtype}`,
           )
         }
-        continue
+        return
       } else if (message.type === 'control_response') {
         // Replay control_response messages when replay mode is enabled
         if (options.replayUserMessages) {
           output.enqueue(message)
         }
-        continue
+        return
       } else if (message.type === 'keep_alive') {
         // Silently ignore keep-alive messages
-        continue
+        return
       } else if (message.type === 'update_environment_variables') {
         // Handled in structuredIO.ts, but TypeScript needs the type guard
-        continue
+        return
       } else if (message.type === 'assistant' || message.type === 'system') {
         // History replay from bridge: inject into mutableMessages as
         // conversation context so the model sees prior turns.
@@ -4045,12 +4109,12 @@ function runHeadlessStreaming(
         if (message.type === 'assistant' && options.replayUserMessages) {
           output.enqueue(message)
         }
-        continue
+        return
       }
       // After handling control, keep-alive, env-var, assistant, and system
       // messages above, only user messages should remain.
       if (message.type !== 'user') {
-        continue
+        return
       }
 
       // First prompt message implicitly initializes if not already done.
@@ -4089,7 +4153,7 @@ function runHeadlessStreaming(
             notifyCommandLifecycle(message.uuid, 'completed')
           }
           // Don't enqueue duplicate messages for execution
-          continue
+          return
         }
 
         // Track this UUID to prevent runtime duplicates
@@ -4117,6 +4181,19 @@ function runHeadlessStreaming(
         }))
       }
       void run()
+    }
+
+    for await (const message of structuredIO.structuredInput) {
+      try {
+        await handleMessage(message)
+      } catch (error) {
+        // One bad message shouldn't end the session
+        logError(error)
+        if (message.type === 'control_request') {
+          sendControlResponseError(message, errorMessage(error))
+        }
+      }
+      if (sessionEnded) break
     }
     inputClosed = true
     cronScheduler?.stop()

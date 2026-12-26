@@ -2874,6 +2874,7 @@ async function run(): Promise<CommanderCommand> {
         enableAuthStatus: options.enableAuthStatus,
         agent: agentCli,
         workload: options.workload,
+        strictMcpConfig,
         setupTrigger: setupTrigger ?? undefined,
         sessionStartHooksPromise
       });

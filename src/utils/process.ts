@@ -19,14 +19,41 @@ function writeOut(stream: NodeJS.WriteStream, data: string): void {
     return
   }
 
-  // Note: we don't handle backpressure (write() returning false).
-  //
-  // We should consider handling the callback to ensure we wait for data to flush.
-  stream.write(data /* callback to handle here */)
+  stream.write(data)
 }
 
+let lastStdoutWrite = Promise.resolve()
+
 export function writeToStdout(data: string): void {
-  writeOut(process.stdout, data)
+  const { stdout } = process
+  if (stdout.destroyed || !data) return
+  // Under Bun, only a real write's callback waits for the reader. Checking
+  // writableLength or writing '' says it's done too early.
+  lastStdoutWrite = new Promise(resolve => {
+    stdout.write(data, () => resolve())
+  })
+}
+
+/**
+ * Waits until everything written to stdout has been handed to the reader.
+ * Exiting sooner cuts off long output when the reader is slow.
+ */
+export async function flushStdout(timeoutMs: number): Promise<void> {
+  const { stdout } = process
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const flushed = await Promise.race([
+    lastStdoutWrite.then(() => true),
+    new Promise<boolean>(resolve => {
+      if (stdout.destroyed) resolve(true)
+      stdout.once('error', () => resolve(true))
+      stdout.once('close', () => resolve(true))
+      timer = setTimeout(resolve, timeoutMs, false)
+    }),
+  ])
+  clearTimeout(timer)
+  if (!flushed) {
+    writeToStderr('Warning: some output was not read before exiting.\n')
+  }
 }
 
 export function writeToStderr(data: string): void {

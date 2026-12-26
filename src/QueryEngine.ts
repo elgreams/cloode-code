@@ -208,7 +208,12 @@ export class QueryEngine {
 
   async *submitMessage(
     prompt: string | ContentBlockParam[],
-    options?: { uuid?: string; isMeta?: boolean },
+    options?: {
+      uuid?: string
+      isMeta?: boolean
+      skipSlashCommands?: boolean
+      bridgeOrigin?: boolean
+    },
   ): AsyncGenerator<SDKMessage, void, unknown> {
     const {
       cwd,
@@ -424,6 +429,8 @@ export class QueryEngine {
       messages: this.mutableMessages,
       uuid: options?.uuid,
       isMeta: options?.isMeta,
+      skipSlashCommands: options?.skipSlashCommands,
+      bridgeOrigin: options?.bridgeOrigin,
       querySource: 'sdk',
     })
 
@@ -1188,6 +1195,8 @@ export async function* ask({
   prompt,
   promptUuid,
   isMeta,
+  skipSlashCommands,
+  bridgeOrigin,
   cwd,
   tools,
   mcpClients,
@@ -1219,6 +1228,8 @@ export async function* ask({
   prompt: string | Array<ContentBlockParam>
   promptUuid?: string
   isMeta?: boolean
+  skipSlashCommands?: boolean
+  bridgeOrigin?: boolean
   cwd: string
   tools: Tools
   verbose?: boolean
@@ -1288,6 +1299,8 @@ export async function* ask({
     yield* engine.submitMessage(prompt, {
       uuid: promptUuid,
       isMeta,
+      skipSlashCommands,
+      bridgeOrigin,
     })
   } finally {
     setReadFileCache(engine.getReadFileState())

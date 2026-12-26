@@ -40,6 +40,7 @@ import { jsonStringify } from 'src/utils/slowOperations.js'
 import { z } from 'zod/v4'
 import { notifyCommandLifecycle } from '../utils/commandLifecycle.js'
 import { normalizeControlMessageKeys } from '../utils/controlMessageCompat.js'
+import { errorMessage } from '../utils/errors.js'
 import { executePermissionRequestHooks } from '../utils/hooks.js'
 import { updateSessionIngressAuthToken } from '../utils/sessionIngressAuth.js'
 import {
@@ -689,6 +690,17 @@ export class StructuredIO {
         } catch (error) {
           // biome-ignore lint/suspicious/noConsole:: intentional console output
           console.error(`Error in hook callback ${callbackId}:`, error)
+          // SECURITY: this hook may exist to block the action, and we can't
+          // tell, so don't let the action through unchecked
+          if (input.hook_event_name === 'PreToolUse') {
+            return {
+              hookSpecificOutput: {
+                hookEventName: 'PreToolUse',
+                permissionDecision: 'deny',
+                permissionDecisionReason: `The hook that checks this action failed: ${errorMessage(error)}`,
+              },
+            }
+          }
           return {}
         }
       },
