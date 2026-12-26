@@ -4,6 +4,7 @@
  * 1. Managed memory (eg. /etc/claude-code/CLAUDE.md) - Global instructions for all users
  * 2. User memory (~/.claude/CLAUDE.md) - Private global instructions for all projects
  * 3. Project memory (CLAUDE.md, .claude/CLAUDE.md, and .claude/rules/*.md in project roots) - Instructions checked into the codebase
+ *    A folder without a CLAUDE.md can have an AGENTS.md instead
  * 4. Local memory (CLAUDE.local.md in project roots) - Private project-specific instructions
  *
  * Files are loaded in reverse order of priority, i.e. the latest files are highest priority
@@ -551,6 +552,21 @@ function extractIncludePathsFromTokens(
 const MAX_INCLUDE_DEPTH = 5
 
 /**
+ * AGENTS.md is what other coding tools read. It's only used in folders without
+ * a CLAUDE.md, so that projects with both don't load the same text twice.
+ */
+export function projectInstructionsPath(dir: string): string {
+  const claudeMd = join(dir, 'CLAUDE.md')
+  const agentsMd = join(dir, 'AGENTS.md')
+  const fs = getFsImplementation()
+  return !fs.existsSync(claudeMd) &&
+    !fs.existsSync(join(dir, '.claude', 'CLAUDE.md')) &&
+    fs.existsSync(agentsMd)
+    ? agentsMd
+    : claudeMd
+}
+
+/**
  * Checks whether a CLAUDE.md file path is excluded by the claudeMdExcludes setting.
  * Only applies to User, Project, and Local memory types.
  * Managed, AutoMem, and TeamMem types are never excluded.
@@ -913,7 +929,7 @@ export const getMemoryFiles = memoize(
 
       // Try reading CLAUDE.md (Project) - only if projectSettings is enabled
       if (isSettingSourceEnabled('projectSettings') && !skipProject) {
-        const projectPath = join(dir, 'CLAUDE.md')
+        const projectPath = projectInstructionsPath(dir)
         result.push(
           ...(await processMemoryFile(
             projectPath,
@@ -969,7 +985,7 @@ export const getMemoryFiles = memoize(
       const additionalDirs = getAdditionalDirectoriesForClaudeMd()
       for (const dir of additionalDirs) {
         // Try reading CLAUDE.md from the additional directory
-        const projectPath = join(dir, 'CLAUDE.md')
+        const projectPath = projectInstructionsPath(dir)
         result.push(
           ...(await processMemoryFile(
             projectPath,
@@ -1283,7 +1299,7 @@ export async function getMemoryFilesForNestedDirectory(
 
   // Process project memory files (CLAUDE.md and .claude/CLAUDE.md)
   if (isSettingSourceEnabled('projectSettings')) {
-    const projectPath = join(dir, 'CLAUDE.md')
+    const projectPath = projectInstructionsPath(dir)
     result.push(
       ...(await processMemoryFile(
         projectPath,
@@ -1465,8 +1481,12 @@ export async function shouldShowClaudeMdExternalIncludesWarning(): Promise<boole
 export function isMemoryFilePath(filePath: string): boolean {
   const name = basename(filePath)
 
-  // CLAUDE.md or CLAUDE.local.md anywhere
-  if (name === 'CLAUDE.md' || name === 'CLAUDE.local.md') {
+  // CLAUDE.md, CLAUDE.local.md or AGENTS.md anywhere
+  if (
+    name === 'CLAUDE.md' ||
+    name === 'CLAUDE.local.md' ||
+    name === 'AGENTS.md'
+  ) {
     return true
   }
 

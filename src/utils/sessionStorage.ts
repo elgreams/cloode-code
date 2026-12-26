@@ -67,6 +67,7 @@ import { uniq } from './array.js'
 import { registerCleanup } from './cleanupRegistry.js'
 import { updateSessionName } from './concurrentSessions.js'
 import { getCwd } from './cwd.js'
+import { getGoalForTranscript, resetGoal } from './goal.js'
 import { logForDebugging } from './debug.js'
 import { logForDiagnosticsNoPII } from './diagLogs.js'
 import { getClaudeConfigHomeDir, isEnvTruthy } from './envUtils.js'
@@ -833,6 +834,10 @@ class Project {
         sessionId,
       })
     }
+    const goal = getGoalForTranscript()
+    if (goal !== undefined) {
+      appendEntryToFile(this.sessionFile, { type: 'goal', goal, sessionId })
+    }
     if (this.currentSessionMode) {
       appendEntryToFile(this.sessionFile, {
         type: 'mode',
@@ -1216,6 +1221,8 @@ class Project {
       void this.enqueueWrite(sessionFile, entry)
     } else if (entry.type === 'speculation-accept') {
       // Speculation accept entries can always be appended
+      void this.enqueueWrite(sessionFile, entry)
+    } else if (entry.type === 'goal') {
       void this.enqueueWrite(sessionFile, entry)
     } else if (entry.type === 'mode') {
       // Mode entries can always be appended
@@ -2818,6 +2825,7 @@ export function restoreSessionMetadata(meta: {
   agentName?: string
   agentColor?: string
   agentSetting?: string
+  goal?: string
   mode?: 'coordinator' | 'normal'
   worktreeSession?: PersistedWorktreeSession | null
   prNumber?: number
@@ -2832,6 +2840,7 @@ export function restoreSessionMetadata(meta: {
   if (meta.agentName) project.currentSessionAgentName = meta.agentName
   if (meta.agentColor) project.currentSessionAgentColor = meta.agentColor
   if (meta.agentSetting) project.currentSessionAgentSetting = meta.agentSetting
+  resetGoal(meta.goal)
   if (meta.mode) project.currentSessionMode = meta.mode
   if (meta.worktreeSession !== undefined)
     project.currentSessionWorktree = meta.worktreeSession
@@ -2855,6 +2864,7 @@ export function clearSessionMetadata(): void {
   project.currentSessionLastPrompt = undefined
   project.currentSessionAgentSetting = undefined
   project.currentSessionMode = undefined
+  resetGoal()
   project.currentSessionWorktree = undefined
   project.currentSessionPrNumber = undefined
   project.currentSessionPrUrl = undefined
@@ -2926,6 +2936,20 @@ export function saveAgentSetting(agentSetting: string): void {
  */
 export function cacheSessionTitle(customTitle: string): void {
   getProject().currentSessionTitle = customTitle
+}
+
+/** Saves the current /goal, or that there is none any more, for resuming. */
+export function saveGoal(): void {
+  const { sessionFile } = getProject()
+  const goal = getGoalForTranscript()
+  // Without a file yet, it's written along with the first message
+  if (sessionFile && goal !== undefined) {
+    appendEntryToFile(sessionFile, {
+      type: 'goal',
+      goal,
+      sessionId: getSessionId() as UUID,
+    })
+  }
 }
 
 /**
@@ -3028,6 +3052,7 @@ export async function loadFullLog(log: LogOption): Promise<LogOption> {
       prUrls,
       prRepositories,
       modes,
+      goals,
       worktreeStates,
       fileHistorySnapshots,
       attributionSnapshots,
@@ -3070,6 +3095,7 @@ export async function loadFullLog(log: LogOption): Promise<LogOption> {
       agentName: sessionId ? agentNames.get(sessionId) : log.agentName,
       agentColor: sessionId ? agentColors.get(sessionId) : log.agentColor,
       agentSetting: sessionId ? agentSettings.get(sessionId) : log.agentSetting,
+      goal: sessionId ? goals.get(sessionId) : log.goal,
       mode: sessionId ? (modes.get(sessionId) as LogOption['mode']) : log.mode,
       worktreeSession:
         sessionId && worktreeStates.has(sessionId)
@@ -3175,6 +3201,7 @@ const METADATA_TYPE_MARKERS = [
   '"type":"agent-color"',
   '"type":"agent-setting"',
   '"type":"mode"',
+  '"type":"goal"',
   '"type":"worktree-state"',
   '"type":"pr-link"',
 ]
@@ -3545,6 +3572,7 @@ export async function loadTranscriptFile(
   prUrls: Map<UUID, string>
   prRepositories: Map<UUID, string>
   modes: Map<UUID, string>
+  goals: Map<UUID, string>
   worktreeStates: Map<UUID, PersistedWorktreeSession | null>
   fileHistorySnapshots: Map<UUID, FileHistorySnapshotMessage>
   attributionSnapshots: Map<UUID, AttributionSnapshotMessage>
@@ -3565,6 +3593,7 @@ export async function loadTranscriptFile(
   const prUrls = new Map<UUID, string>()
   const prRepositories = new Map<UUID, string>()
   const modes = new Map<UUID, string>()
+  const goals = new Map<UUID, string>()
   const worktreeStates = new Map<UUID, PersistedWorktreeSession | null>()
   const fileHistorySnapshots = new Map<UUID, FileHistorySnapshotMessage>()
   const attributionSnapshots = new Map<UUID, AttributionSnapshotMessage>()
@@ -3660,6 +3689,8 @@ export async function loadTranscriptFile(
           agentColors.set(entry.sessionId, entry.agentColor)
         } else if (entry.type === 'agent-setting' && entry.sessionId) {
           agentSettings.set(entry.sessionId, entry.agentSetting)
+        } else if (entry.type === 'goal' && entry.sessionId) {
+          goals.set(entry.sessionId, entry.goal)
         } else if (entry.type === 'mode' && entry.sessionId) {
           modes.set(entry.sessionId, entry.mode)
         } else if (entry.type === 'worktree-state' && entry.sessionId) {
@@ -3749,6 +3780,8 @@ export async function loadTranscriptFile(
         agentColors.set(entry.sessionId, entry.agentColor)
       } else if (entry.type === 'agent-setting' && entry.sessionId) {
         agentSettings.set(entry.sessionId, entry.agentSetting)
+      } else if (entry.type === 'goal' && entry.sessionId) {
+        goals.set(entry.sessionId, entry.goal)
       } else if (entry.type === 'mode' && entry.sessionId) {
         modes.set(entry.sessionId, entry.mode)
       } else if (entry.type === 'worktree-state' && entry.sessionId) {
@@ -3883,6 +3916,7 @@ export async function loadTranscriptFile(
     prUrls,
     prRepositories,
     modes,
+    goals,
     worktreeStates,
     fileHistorySnapshots,
     attributionSnapshots,
@@ -3903,6 +3937,7 @@ async function loadSessionFile(sessionId: UUID): Promise<{
   customTitles: Map<UUID, string>
   tags: Map<UUID, string>
   agentSettings: Map<UUID, string>
+  goals: Map<UUID, string>
   worktreeStates: Map<UUID, PersistedWorktreeSession | null>
   fileHistorySnapshots: Map<UUID, FileHistorySnapshotMessage>
   attributionSnapshots: Map<UUID, AttributionSnapshotMessage>
@@ -3958,6 +3993,7 @@ export async function getLastSessionLog(
     customTitles,
     tags,
     agentSettings,
+    goals,
     worktreeStates,
     fileHistorySnapshots,
     attributionSnapshots,
@@ -4002,6 +4038,7 @@ export async function getLastSessionLog(
       agentSetting,
       contentReplacements.get(sessionId) ?? [],
     ),
+    goal: goals.get(sessionId),
     worktreeSession: worktreeStates.get(sessionId),
     contextCollapseCommits: contextCollapseCommits.filter(
       e => e.sessionId === sessionId,
@@ -4693,6 +4730,7 @@ export async function loadAllLogsFromSessionFile(
     prUrls,
     prRepositories,
     modes,
+    goals,
     fileHistorySnapshots,
     attributionSnapshots,
     contentReplacements,
@@ -4754,6 +4792,7 @@ export async function loadAllLogsFromSessionFile(
       agentName: agentNames.get(sessionId),
       agentColor: agentColors.get(sessionId),
       agentSetting: agentSettings.get(sessionId),
+      goal: goals.get(sessionId),
       mode: modes.get(sessionId) as LogOption['mode'],
       prNumber: prNumbers.get(sessionId),
       prUrl: prUrls.get(sessionId),

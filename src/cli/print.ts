@@ -5033,7 +5033,7 @@ async function loadInitialMessages(
         // Restore session metadata so it's re-appended on exit via reAppendSessionMetadata
         restoreSessionMetadata(
           options.forkSession
-            ? { ...result, worktreeSession: undefined }
+            ? { ...result, worktreeSession: undefined, goal: undefined }
             : result,
         )
 
@@ -5233,7 +5233,7 @@ async function loadInitialMessages(
       // Restore session metadata so it's re-appended on exit via reAppendSessionMetadata
       restoreSessionMetadata(
         options.forkSession
-          ? { ...result, worktreeSession: undefined }
+          ? { ...result, worktreeSession: undefined, goal: undefined }
           : result,
       )
 

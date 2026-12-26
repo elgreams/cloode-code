@@ -70,6 +70,7 @@ const FOREGROUND_529_RETRY_SOURCES = new Set<QuerySource>([
   'agent:default',
   'agent:builtin',
   'compact',
+  'goal_check',
   'hook_agent',
   'hook_prompt',
   'verification_agent',

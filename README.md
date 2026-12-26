@@ -405,6 +405,7 @@ Run `/help` in the REPL for the full command list. Cloode Code keeps all of Clau
 | `/account` | Save, switch, and auto-failover between Anthropic logins; see [Multi-Account Switching & Failover](#multi-account-switching--failover) |
 | `/browser` | Drive your installed Chrome over CDP; see [Browser Automation](#browser-automation) |
 | `sessions` (CLI) | List/browse resumable sessions across projects; see [Session Management](#session-management) |
+| `/goal <condition>` | Claude keeps working until the condition is met, e.g. `/goal all tests pass, or stop after 20 turns`. `/goal clear` drops it. The check uses the small/fast model |
 | `/color` | Recolor the startup banner border + the Clawd figure (`/color cyan`, `/color #ff8800`, `/color reset`) |
 | `/buddy` | Hatch a terminal companion (the April Fools easter egg): `pet`, `rename`, `release`, `mute` |
 
@@ -431,7 +432,7 @@ env var  →  per-command override  →  /lowusage or /smallfastmodel  →  buil
 |---|---|
 | MCP servers | `/mcp`, or `--mcp-config <file>` to connect external tools/data |
 | Skills | `/skills`, or drop `.md` files in `~/.claude/skills/`; invoke with `/skill-name` |
-| Memory | `/memory`, plus `CLAUDE.md` auto-discovery for project context |
+| Memory | `/memory`, plus `CLAUDE.md` auto-discovery for project context (or `AGENTS.md` in folders without one) |
 | Hooks | `/hooks` to run shell commands on tool/file events |
 | Plugins | `/plugin` (alias `/marketplace`) to install community plugins |
 | Custom agents | `/agents` to define agent presets; `--agents` to load |

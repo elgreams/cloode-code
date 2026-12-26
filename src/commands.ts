@@ -17,6 +17,7 @@ import compact from './commands/compact/index.js'
 import dangerouslySkipPermissions from './commands/dangerously-skip-permissions/index.js'
 import config from './commands/config/index.js'
 import { context, contextNonInteractive } from './commands/context/index.js'
+import { goal, goalNonInteractive } from './commands/goal/index.js'
 import cost from './commands/cost/index.js'
 import diff from './commands/diff/index.js'
 import ctx_viz from './commands/ctx_viz/index.js'
@@ -286,6 +287,8 @@ const COMMANDS = memoize((): Command[] => [
   exit,
   fast,
   files,
+  goal,
+  goalNonInteractive,
   heapDump,
   help,
   ide,

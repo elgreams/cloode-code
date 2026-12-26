@@ -40,6 +40,7 @@ import { isXtermJs } from '../../ink/terminal.js';
 import { useHasSelection, useSelection } from '../../ink/hooks/use-selection.js';
 import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js';
 import { getPlatform } from '../../utils/platform.js';
+import { getGoal, subscribeToGoal } from '../../utils/goal.js';
 import { PrBadge } from '../PrBadge.js';
 
 // Dead code elimination: conditional import for proactive mode
@@ -281,6 +282,7 @@ function ModeIndicator({
   // first time voice is enabled in this session — approximates "hint was
   // shown" without tracking the exact render-time condition (which depends
   // on parts/hintParts computed after the early-return hooks boundary).
+  const goal = useSyncExternalStore(subscribeToGoal, getGoal, getGoal);
   const [voiceHintUnderCap] = useState(() => (getGlobalConfig().voiceFooterHintSeenCount ?? 0) < MAX_VOICE_HINT_SHOWS);
   const voiceHintIncrementedRef = useRef(false);
   useEffect(() => {
@@ -345,6 +347,7 @@ function ModeIndicator({
   // Build parts array - exclude BackgroundTaskStatus when we have teammate pills
   // (teammate pills get their own row)
   const parts = [
+  ...(goal ? [<Text color="suggestion" key="goal">goal active{goal.turns > 0 ? ` (${goal.turns})` : ''}</Text>] : []),
   // Remote session indicator
   ...(remoteSessionUrl ? [<Link url={remoteSessionUrl} key="remote">
             <Text color="ide">{figures.circleDouble} remote</Text>

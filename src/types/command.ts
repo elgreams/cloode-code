@@ -14,7 +14,8 @@ import type { Message } from './message.js'
 import type { PluginManifest } from './plugin.js'
 
 export type LocalCommandResult =
-  | { type: 'text'; value: string }
+  /** With `prompt`, Claude then starts working on that. */
+  | { type: 'text'; value: string; prompt?: string }
   | {
       type: 'compact'
       compactionResult: CompactionResult

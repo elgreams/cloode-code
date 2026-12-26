@@ -1866,7 +1866,10 @@ export function REPL({
       // a session without an agent name would inherit the previous session's
       // cached name and write it to the wrong transcript on first message.
       clearSessionMetadata();
-      restoreSessionMetadata(log);
+      restoreSessionMetadata(entrypoint === 'fork' ? {
+        ...log,
+        goal: undefined
+      } : log);
       // Resumed sessions shouldn't re-title from mid-conversation context
       // (same reasoning as the useRef seed), and the previous session's
       // Haiku title shouldn't carry over.

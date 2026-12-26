@@ -727,8 +727,11 @@ async function getMessagesForSlashCommand(commandName: string, args: string, set
 
             // Text result — use system message so it doesn't render as a user bubble
             return {
-              messages: [userMessage, createCommandInputMessage(`<local-command-stdout>${result.value}</local-command-stdout>`)],
-              shouldQuery: false,
+              messages: [userMessage, createCommandInputMessage(`<local-command-stdout>${result.value}</local-command-stdout>`), ...(result.prompt ? [createUserMessage({
+                content: result.prompt,
+                isMeta: true
+              })] : [])],
+              shouldQuery: !!result.prompt,
               command,
               resultText: result.value
             };

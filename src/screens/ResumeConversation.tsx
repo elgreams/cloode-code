@@ -253,7 +253,8 @@ export function ResumeConversation({
       void updateSessionName(result_3.agentName);
       restoreSessionMetadata(forkSession ? {
         ...result_3,
-        worktreeSession: undefined
+        worktreeSession: undefined,
+        goal: undefined
       } : result_3);
       if (!forkSession) {
         restoreWorktreeForResume(result_3.worktreeSession);

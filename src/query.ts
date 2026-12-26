@@ -99,6 +99,7 @@ import { runTools } from './services/tools/toolOrchestration.js'
 import { applyToolResultBudget } from './utils/toolResultStorage.js'
 import { recordContentReplacement } from './utils/sessionStorage.js'
 import { handleStopHooks } from './query/stopHooks.js'
+import { checkGoal, goalPausedByError } from './query/goal.js'
 import { buildQueryConfig } from './query/config.js'
 import { getGlobalConfig } from './utils/config.js'
 import { isOpenAICompatModel } from './services/api/openai-compat/registry.js'
@@ -317,6 +318,7 @@ async function* queryLoop(
   // the bottom-of-loop next-turn state, not through here.
   let emptyTurnNudges = 0
   let stopHookBlocks = 0
+  let goalIdleTurns = 0
 
   // Snapshot immutable env/statsig/session state once at entry. See QueryConfig
   // for what's included and why feature() gates are intentionally excluded.
@@ -1305,6 +1307,8 @@ ${internalContinuationInstruction}`,
       // error → hook blocking → retry → error → …
       if (lastMessage?.isApiErrorMessage) {
         void executeStopFailureHooks(lastMessage, toolUseContext)
+        const paused = goalPausedByError(lastMessage, toolUseContext)
+        if (paused) yield paused
         return { reason: 'completed' }
       }
 
@@ -1357,6 +1361,44 @@ ${internalContinuationInstruction}`,
         }
         state = next
         continue
+      }
+
+      if (
+        !toolUseContext.agentId &&
+        (querySource.startsWith('repl_main_thread') || querySource === 'sdk')
+      ) {
+        const keepGoing = yield* checkGoal(
+          [...messagesForQuery, ...assistantMessages],
+          toolUseContext,
+          goalIdleTurns++,
+        )
+        if (toolUseContext.abortController.signal.aborted) {
+          return { reason: 'aborted_streaming' }
+        }
+        if (keepGoing) {
+          if (maxTurns && turnCount + 1 > maxTurns) {
+            yield createAttachmentMessage({
+              type: 'max_turns_reached',
+              maxTurns,
+              turnCount: turnCount + 1,
+            })
+            return { reason: 'max_turns', turnCount: turnCount + 1 }
+          }
+          yield keepGoing
+          state = {
+            messages: [...messagesForQuery, ...assistantMessages, keepGoing],
+            toolUseContext,
+            autoCompactTracking: tracking,
+            maxOutputTokensRecoveryCount: 0,
+            hasAttemptedReactiveCompact: false,
+            maxOutputTokensOverride: undefined,
+            pendingToolUseSummary: undefined,
+            stopHookActive: undefined,
+            turnCount: turnCount + 1,
+            transition: { reason: 'goal' },
+          }
+          continue
+        }
       }
 
       if (feature('TOKEN_BUDGET')) {
@@ -1929,6 +1971,7 @@ ${internalContinuationInstruction}`,
     // nudge budget so a later genuine stall gets the full allowance again.
     emptyTurnNudges = 0
     stopHookBlocks = 0
+    goalIdleTurns = 0
 
     queryCheckpoint('query_recursive_call')
     const next: State = {

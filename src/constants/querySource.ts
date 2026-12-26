@@ -13,6 +13,7 @@ export type QuerySource =
   | 'extract_memories'
   | 'feedback'
   | 'generate_session_title'
+  | 'goal_check'
   | 'hook_agent'
   | 'hook_prompt'
   | 'insights'

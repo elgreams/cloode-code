@@ -471,6 +471,7 @@ export async function loadConversationForResume(
   agentSetting?: string
   customTitle?: string
   tag?: string
+  goal?: string
   mode?: 'coordinator' | 'normal'
   worktreeSession?: PersistedWorktreeSession | null
   prNumber?: number
@@ -582,6 +583,7 @@ export async function loadConversationForResume(
       agentSetting: log?.agentSetting,
       customTitle: log?.customTitle,
       tag: log?.tag,
+      goal: log?.goal,
       mode: log?.mode,
       worktreeSession: log?.worktreeSession,
       prNumber: log?.prNumber,

@@ -47,6 +47,7 @@ export type LogOption = {
   prNumber?: number // GitHub PR number linked to this session
   prUrl?: string // Full URL to the linked PR
   prRepository?: string // Repository in "owner/repo" format
+  goal?: string // Active /goal condition
   mode?: 'coordinator' | 'normal' // Session mode for coordinator/normal detection
   worktreeSession?: PersistedWorktreeSession | null // Worktree state at session end (null = exited, undefined = never entered)
   contentReplacements?: ContentReplacementRecord[] // Replacement decisions for resume reconstruction
@@ -132,6 +133,13 @@ export type PRLinkMessage = {
   prUrl: string
   prRepository: string // e.g., "owner/repo"
   timestamp: string // ISO timestamp when linked
+}
+
+export type GoalEntry = {
+  type: 'goal'
+  sessionId: UUID
+  /** Empty once the goal is met or cleared */
+  goal: string
 }
 
 export type ModeEntry = {
@@ -311,6 +319,7 @@ export type Entry =
   | QueueOperationMessage
   | SpeculationAcceptMessage
   | ModeEntry
+  | GoalEntry
   | WorktreeStateEntry
   | ContentReplacementEntry
   | ContextCollapseCommitEntry
