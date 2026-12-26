@@ -822,6 +822,49 @@ export async function keepWorktree(): Promise<void> {
   }
 }
 
+/**
+ * What removing a worktree would destroy, or null if that can't be determined
+ * (treat as unsafe). Counts commits no other branch or remote has, rather than
+ * commits since this session started: a resumed worktree can hold older ones.
+ */
+export async function countWorktreeChanges({
+  worktreePath,
+  worktreeBranch,
+}: Pick<WorktreeSession, 'worktreePath' | 'worktreeBranch'>): Promise<{
+  changedFiles: number
+  commits: number
+} | null> {
+  // Made by a hook, so we don't know which branch it would delete
+  if (!worktreeBranch) return null
+  const [status, revList] = await Promise.all([
+    execFileNoThrowWithCwd(gitExe(), ['status', '--porcelain'], {
+      cwd: worktreePath,
+    }),
+    execFileNoThrowWithCwd(
+      gitExe(),
+      [
+        'rev-list',
+        '--count',
+        'HEAD',
+        worktreeBranch,
+        '--not',
+        `--exclude=${worktreeBranch}`,
+        '--branches',
+        '--remotes',
+      ],
+      { cwd: worktreePath },
+    ),
+  ])
+  const commits = parseInt(revList.stdout.trim(), 10)
+  if (status.code !== 0 || revList.code !== 0 || Number.isNaN(commits)) {
+    return null
+  }
+  return {
+    changedFiles: status.stdout.split('\n').filter(l => l.trim()).length,
+    commits,
+  }
+}
+
 export async function cleanupWorktree(): Promise<void> {
   if (!currentWorktreeSession) {
     return

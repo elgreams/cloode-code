@@ -4,6 +4,7 @@ import { getCwd } from './cwd.js'
 import { getFsImplementation } from './fsOperations.js'
 import { getPlatform } from './platform.js'
 import { posixPathToWindowsPath } from './windowsPaths.js'
+import { isUncPath } from './uncPath.js'
 
 /**
  * Expands a path that may contain tilde notation (~) to an absolute path.
@@ -109,7 +110,7 @@ export function toRelativePath(absolutePath: string): string {
 export function getDirectoryForPath(path: string): string {
   const absolutePath = expandPath(path)
   // SECURITY: Skip filesystem operations for UNC paths to prevent NTLM credential leaks.
-  if (absolutePath.startsWith('\\\\') || absolutePath.startsWith('//')) {
+  if (isUncPath(absolutePath)) {
     return dirname(absolutePath)
   }
   try {

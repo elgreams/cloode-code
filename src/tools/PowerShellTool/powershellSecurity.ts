@@ -979,10 +979,27 @@ const RUNTIME_STATE_CMDLETS = new Set([
   'nv',
 ])
 
+// -OutVariable and friends (with their aliases and abbreviations) set a variable
+const VARIABLE_PARAM =
+  /^[-\u2013\u2014\u2015](?:[oewip]v|(?:out|error|warning|information)v[a-z]*|pi[a-z]*)$/i
+const HARMLESS_VARIABLE = /^\+?(?!ps|pwd$|home$)\w+$/i
+
 function checkRuntimeStateManipulation(
   parsed: ParsedPowerShellCommand,
 ): PowerShellSecurityResult {
   for (const cmd of getAllCommands(parsed)) {
+    for (const [i, arg] of cmd.args.entries()) {
+      const [param = '', ...inline] = arg.replace(/`/g, '').split(':')
+      if (!VARIABLE_PARAM.test(param)) continue
+      const target = inline.join(':') || (cmd.args[i + 1] ?? '')
+      if (!HARMLESS_VARIABLE.test(target.replace(/^(["'])(.*)\1$/, '$2'))) {
+        return {
+          behavior: 'ask',
+          message:
+            'Command sets a variable that can change what later commands do',
+        }
+      }
+    }
     // Strip module qualifier: `Microsoft.PowerShell.Utility\Set-Alias` → `set-alias`
     const raw = cmd.name.toLowerCase()
     const lower = raw.includes('\\')

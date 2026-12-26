@@ -285,7 +285,10 @@ export function convertToSandboxRuntimeConfig(
   // access to the main repo's .git directory for index.lock etc.
   // This is resolved once at init time (worktree status doesn't change mid-session).
   if (worktreeMainRepoPath && worktreeMainRepoPath !== cwd) {
-    allowWrite.push(worktreeMainRepoPath)
+    const gitDir = join(worktreeMainRepoPath, '.git')
+    allowWrite.push(gitDir)
+    // Git runs hooks and commands named in config, later and outside the sandbox
+    denyWrite.push(join(gitDir, 'hooks'), join(gitDir, 'config'))
   }
 
   // Include directories added via --add-dir CLI flag or /add-dir command.

@@ -1017,6 +1017,8 @@ export function resolveToCanonical(name: string): string {
 export function isCwdChangingCmdlet(name: string): boolean {
   const canonical = resolveToCanonical(name)
   return (
+    // Built-in functions: `cd..`, `cd\`, `cd~` and `D:`
+    /^(?:cd(?:\.\.|\\|\/|~)|[a-z]:)$/i.test(name) ||
     canonical === 'set-location' ||
     canonical === 'push-location' ||
     canonical === 'pop-location' ||

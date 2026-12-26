@@ -92,6 +92,7 @@ import {
   renderToolUseTag,
   userFacingName,
 } from './UI.js'
+import { isUncPath } from '../../utils/uncPath.js'
 
 // Device files that would hang the process: infinite output or blocking input.
 // Checked by path only (no I/O). Safe devices like /dev/null are intentionally omitted.
@@ -460,9 +461,7 @@ export const FileReadTool = buildTool({
 
     // SECURITY: UNC path check (no I/O) — defer filesystem operations
     // until after user grants permission to prevent NTLM credential leaks
-    const isUncPath =
-      fullFilePath.startsWith('\\\\') || fullFilePath.startsWith('//')
-    if (isUncPath) {
+    if (isUncPath(fullFilePath)) {
       return { result: true }
     }
 

@@ -14,6 +14,7 @@ import { homedir } from 'os'
 import * as nodePath from 'path'
 import { getErrnoCode } from './errors.js'
 import { slowLogging } from './slowOperations.js'
+import { isUncPath } from './uncPath.js'
 
 /**
  * Simplified filesystem operations interface based on Node.js fs module.
@@ -141,7 +142,7 @@ export function safeResolvePath(
 ): { resolvedPath: string; isSymlink: boolean; isCanonical: boolean } {
   // Block UNC paths before any filesystem access to prevent network
   // requests (DNS/SMB) during validation on Windows
-  if (filePath.startsWith('//') || filePath.startsWith('\\\\')) {
+  if (isUncPath(filePath)) {
     return { resolvedPath: filePath, isSymlink: false, isCanonical: false }
   }
 
@@ -303,7 +304,7 @@ export function getPathsForPermissionCheck(inputPath: string): string[] {
 
   // Block UNC paths before any filesystem access to prevent network
   // requests (DNS/SMB) during validation on Windows
-  if (path.startsWith('//') || path.startsWith('\\\\')) {
+  if (isUncPath(path)) {
     return Array.from(pathSet)
   }
 

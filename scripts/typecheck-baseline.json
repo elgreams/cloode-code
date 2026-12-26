@@ -4,7 +4,6 @@
   "src/bridge/initReplBridge.ts TS2307": 1,
   "src/buddy/useBuddyNotification.tsx TS2367": 2,
   "src/cli/handlers/auth.ts TS2339": 2,
-  "src/cli/handlers/mcp.tsx TS2339": 3,
   "src/cli/handlers/util.tsx TS2345": 1,
   "src/cli/print.ts TS2307": 1,
   "src/cli/print.ts TS2322": 4,

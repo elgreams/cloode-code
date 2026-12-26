@@ -47,7 +47,12 @@ function makeXaaFetch(abortSignal?: AbortSignal): FetchLike {
         AbortSignal.any([timeout, abortSignal])
       : timeout
     // eslint-disable-next-line eslint-plugin-n/no-unsupported-features/node-builtins
-    return fetch(url, { ...init, signal })
+    return fetch(url, {
+      ...init,
+      signal,
+      // POSTs carry tokens and secrets, so don't let a redirect take them elsewhere
+      ...(init?.method?.toUpperCase() === 'POST' && { redirect: 'error' }),
+    })
   }
 }
 

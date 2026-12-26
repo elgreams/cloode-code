@@ -460,6 +460,7 @@ export async function acquireIdpIdToken(
       // eslint-disable-next-line eslint-plugin-n/no-unsupported-features/node-builtins
       fetch(url, {
         ...init,
+        redirect: 'error', // carries the authorization code
         signal: AbortSignal.timeout(IDP_REQUEST_TIMEOUT_MS),
       }),
   })

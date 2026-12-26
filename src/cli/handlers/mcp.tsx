@@ -14,7 +14,7 @@ import { type AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS, logEve
 import { clearMcpClientConfig, clearServerTokensFromLocalStorage, getMcpClientConfig, readClientSecret, saveMcpClientSecret } from '../../services/mcp/auth.js';
 import { connectToServer, getMcpServerConnectionBatchSize } from '../../services/mcp/client.js';
 import { addMcpConfig, getAllMcpConfigs, getMcpConfigByName, getMcpConfigsByScope, removeMcpConfig } from '../../services/mcp/config.js';
-import type { ConfigScope, ScopedMcpServerConfig } from '../../services/mcp/types.js';
+import type { ConfigScope, McpStdioServerConfig, ScopedMcpServerConfig } from '../../services/mcp/types.js';
 import { describeMcpConfigFilePath, ensureConfigScope, getProjectMcpServerStatus, getScopeLabel } from '../../services/mcp/utils.js';
 import { AppStateProvider } from '../../state/AppState.js';
 import { checkHasTrustDialogAccepted, getCurrentProjectConfig, getGlobalConfig, saveCurrentProjectConfig } from '../../utils/config.js';
@@ -24,6 +24,36 @@ import { safeParseJSON } from '../../utils/json.js';
 import { getPlatform } from '../../utils/platform.js';
 import { updateSettingsForSource } from '../../utils/settings/settings.js';
 import { cliError, cliOk } from '../exit.js';
+/** The server as written in its config file, so ${VAR} isn't replaced by its value. */
+function asWritten<T extends ScopedMcpServerConfig>(name: string, server: T): T {
+  const {
+    scope
+  } = server;
+  if (scope !== 'user' && scope !== 'project' && scope !== 'local' && scope !== 'enterprise') return server;
+  const written = getMcpConfigsByScope(scope, false).servers[name];
+  return written?.type === server.type ? written as T : server;
+}
+const SECRET_NAME = /key|token|secret|passw|auth|cred|cookie|session|dsn|url|uri|connection/i;
+const onlyVariables = (value: string) => /^(?:Bearer |Basic )?(?:\$\{\w+\})+$/.test(value);
+export function displayHeader(value: string): string {
+  return onlyVariables(value) ? value : '[REDACTED]';
+}
+export function displayEnv(key: string, value: string): string {
+  return onlyVariables(value) || !SECRET_NAME.test(key) ? value : '[REDACTED]';
+}
+/** Hides the parts of a URL that can hold a login: user:password@ and ?query values. */
+export function displayUrl(url: string): string {
+  return url.replace(/(\/\/)[^/?#]*@/, '$1[REDACTED]@').replace(/([?&][^=&#]+=)([^&#]*)/g, (_all, name, value) => name + (onlyVariables(value) ? value : '[REDACTED]'));
+}
+export function displayArgs(args: string[]): string {
+  return args.map((arg, i) => {
+    const inline = /^(-[^=]*)=([\s\S]*)$/.exec(arg);
+    if (inline) return SECRET_NAME.test(inline[1]!) && !onlyVariables(inline[2]!) ? `${inline[1]}=[REDACTED]` : arg;
+    const flag = args[i - 1];
+    if (flag?.startsWith('-') && !flag.includes('=') && !arg.startsWith('-') && SECRET_NAME.test(flag) && !onlyVariables(arg)) return '[REDACTED]';
+    return arg.includes('://') ? displayUrl(arg) : arg;
+  }).join(' ');
+}
 async function checkMcpServerHealth(name: string, server: ScopedMcpServerConfig): Promise<string> {
   // Connecting runs the server's command, so a repo's .mcp.json must be trusted
   // and approved first.
@@ -170,23 +200,25 @@ export async function mcpListHandler(): Promise<void> {
     });
     for (const {
       name,
-      server,
+      server: connected,
       status
     } of results) {
+      const server = asWritten(name, connected);
       // Intentionally excluding sse-ide servers here since they're internal
       if (server.type === 'sse') {
         // biome-ignore lint/suspicious/noConsole:: intentional console output
-        console.log(`${name}: ${server.url} (SSE) - ${status}`);
+        console.log(`${name}: ${displayUrl(server.url)} (SSE) - ${status}`);
       } else if (server.type === 'http') {
         // biome-ignore lint/suspicious/noConsole:: intentional console output
-        console.log(`${name}: ${server.url} (HTTP) - ${status}`);
+        console.log(`${name}: ${displayUrl(server.url)} (HTTP) - ${status}`);
       } else if (server.type === 'claudeai-proxy') {
         // biome-ignore lint/suspicious/noConsole:: intentional console output
         console.log(`${name}: ${server.url} - ${status}`);
       } else if (!server.type || server.type === 'stdio') {
-        const args = Array.isArray(server.args) ? server.args : [];
+        const stdio = server as McpStdioServerConfig;
+        const args = Array.isArray(stdio.args) ? stdio.args : [];
         // biome-ignore lint/suspicious/noConsole:: intentional console output
-        console.log(`${name}: ${server.command} ${args.join(' ')} - ${status}`);
+        console.log(`${name}: ${stdio.command} ${displayArgs(args)} - ${status}`);
       }
     }
   }
@@ -217,16 +249,17 @@ export async function mcpGetHandler(name: string): Promise<void> {
 
   // Intentionally excluding sse-ide servers here since they're internal
   if (server.type === 'sse') {
+    const written = asWritten(name, server);
     // biome-ignore lint/suspicious/noConsole:: intentional console output
     console.log(`  Type: sse`);
     // biome-ignore lint/suspicious/noConsole:: intentional console output
-    console.log(`  URL: ${server.url}`);
-    if (server.headers) {
+    console.log(`  URL: ${displayUrl(written.url)}`);
+    if (written.headers) {
       // biome-ignore lint/suspicious/noConsole:: intentional console output
       console.log('  Headers:');
-      for (const [key, value] of Object.entries(server.headers)) {
+      for (const [key, value] of Object.entries(written.headers)) {
         // biome-ignore lint/suspicious/noConsole:: intentional console output
-        console.log(`    ${key}: ${value}`);
+        console.log(`    ${key}: ${displayHeader(value)}`);
       }
     }
     if (server.oauth?.clientId || server.oauth?.callbackPort) {
@@ -241,16 +274,17 @@ export async function mcpGetHandler(name: string): Promise<void> {
       console.log(`  OAuth: ${parts.join(', ')}`);
     }
   } else if (server.type === 'http') {
+    const written = asWritten(name, server);
     // biome-ignore lint/suspicious/noConsole:: intentional console output
     console.log(`  Type: http`);
     // biome-ignore lint/suspicious/noConsole:: intentional console output
-    console.log(`  URL: ${server.url}`);
-    if (server.headers) {
+    console.log(`  URL: ${displayUrl(written.url)}`);
+    if (written.headers) {
       // biome-ignore lint/suspicious/noConsole:: intentional console output
       console.log('  Headers:');
-      for (const [key, value] of Object.entries(server.headers)) {
+      for (const [key, value] of Object.entries(written.headers)) {
         // biome-ignore lint/suspicious/noConsole:: intentional console output
-        console.log(`    ${key}: ${value}`);
+        console.log(`    ${key}: ${displayHeader(value)}`);
       }
     }
     if (server.oauth?.clientId || server.oauth?.callbackPort) {
@@ -264,20 +298,21 @@ export async function mcpGetHandler(name: string): Promise<void> {
       // biome-ignore lint/suspicious/noConsole:: intentional console output
       console.log(`  OAuth: ${parts.join(', ')}`);
     }
-  } else if (server.type === 'stdio') {
+  } else if (!server.type || server.type === 'stdio') {
+    const written = asWritten(name, server) as McpStdioServerConfig;
     // biome-ignore lint/suspicious/noConsole:: intentional console output
     console.log(`  Type: stdio`);
     // biome-ignore lint/suspicious/noConsole:: intentional console output
-    console.log(`  Command: ${server.command}`);
-    const args = Array.isArray(server.args) ? server.args : [];
+    console.log(`  Command: ${written.command}`);
+    const args = Array.isArray(written.args) ? written.args : [];
     // biome-ignore lint/suspicious/noConsole:: intentional console output
-    console.log(`  Args: ${args.join(' ')}`);
-    if (server.env) {
+    console.log(`  Args: ${displayArgs(args)}`);
+    if (written.env) {
       // biome-ignore lint/suspicious/noConsole:: intentional console output
       console.log('  Environment:');
-      for (const [key, value] of Object.entries(server.env)) {
+      for (const [key, value] of Object.entries(written.env)) {
         // biome-ignore lint/suspicious/noConsole:: intentional console output
-        console.log(`    ${key}=${value}`);
+        console.log(`    ${key}=${displayEnv(key, value)}`);
       }
     }
   }

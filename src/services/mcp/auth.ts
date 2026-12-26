@@ -195,10 +195,12 @@ export async function normalizeOAuthErrorBody(
  * Used by ClaudeAuthProvider for metadata discovery and token refresh.
  * Prevents stale timeout signals from affecting auth operations.
  */
-function createAuthFetch(): FetchLike {
+export function createAuthFetch(): FetchLike {
   return async (url: string | URL, init?: RequestInit) => {
     const timeoutSignal = AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS)
     const isPost = init?.method?.toUpperCase() === 'POST'
+    // POSTs carry tokens and secrets, so don't let a redirect take them elsewhere
+    if (isPost) init = { ...init, redirect: 'error' }
 
     // No existing signal - just use timeout
     if (!init?.signal) {
@@ -433,7 +435,7 @@ async function revokeToken({
   }
 
   try {
-    await axios.post(endpoint, params, { headers })
+    await axios.post(endpoint, params, { headers, maxRedirects: 0 })
     logMCPDebug(serverName, `Successfully revoked ${tokenTypeHint}`)
   } catch (error: unknown) {
     // Fallback for non-RFC-7009-compliant servers that require Bearer auth
@@ -452,6 +454,7 @@ async function revokeToken({
       params.delete('client_secret')
       await axios.post(endpoint, params, {
         headers: { ...headers, Authorization: `Bearer ${accessToken}` },
+        maxRedirects: 0,
       })
       logMCPDebug(
         serverName,

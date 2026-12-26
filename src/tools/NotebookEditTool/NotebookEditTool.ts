@@ -29,6 +29,7 @@ import {
   renderToolUseMessage,
   renderToolUseRejectedMessage,
 } from './UI.js'
+import { isUncPath } from '../../utils/uncPath.js'
 
 export const inputSchema = lazySchema(() =>
   z.strictObject({
@@ -183,7 +184,7 @@ export const NotebookEditTool = buildTool({
     const fullPath = expandPath(notebook_path)
 
     // SECURITY: Skip filesystem operations for UNC paths to prevent NTLM credential leaks.
-    if (fullPath.startsWith('\\\\') || fullPath.startsWith('//')) {
+    if (isUncPath(fullPath)) {
       return { result: true }
     }
 

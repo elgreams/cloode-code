@@ -29,6 +29,7 @@ import {
   renderToolUseErrorMessage,
   renderToolUseMessage,
 } from './UI.js'
+import { isUncPath } from '../../utils/uncPath.js'
 
 const inputSchema = lazySchema(() =>
   z.strictObject({
@@ -205,7 +206,7 @@ export const GrepTool = buildTool({
       const absolutePath = expandPath(path)
 
       // SECURITY: Skip filesystem operations for UNC paths to prevent NTLM credential leaks.
-      if (absolutePath.startsWith('\\\\') || absolutePath.startsWith('//')) {
+      if (isUncPath(absolutePath)) {
         return { result: true }
       }
 

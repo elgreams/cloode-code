@@ -49,6 +49,7 @@ import {
   renderToolUseMessage,
   userFacingName,
 } from './UI.js'
+import { isUncPath } from '../../utils/uncPath.js'
 
 const MAX_LSP_FILE_SIZE_BYTES = 10_000_000
 
@@ -168,7 +169,7 @@ export const LSPTool = buildTool({
     const absolutePath = expandPath(input.filePath)
 
     // SECURITY: Skip filesystem operations for UNC paths to prevent NTLM credential leaks.
-    if (absolutePath.startsWith('\\\\') || absolutePath.startsWith('//')) {
+    if (isUncPath(absolutePath)) {
       return { result: true }
     }
 

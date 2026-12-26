@@ -649,6 +649,47 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
   },
   // tree command - moved from READONLY_COMMAND_REGEXES to allow flags and path arguments
   // -o/--output writes to a file, so it's excluded. All other flags are display/filter options.
+  du: {
+    // SECURITY: not --files0-from or -X/--exclude-from. The first prints the
+    // lines of any file in its error messages.
+    safeFlags: {
+      '-a': 'none',
+      '--all': 'none',
+      '--apparent-size': 'none',
+      '-B': 'string',
+      '--block-size': 'string',
+      '-b': 'none',
+      '--bytes': 'none',
+      '-c': 'none',
+      '--total': 'none',
+      '-D': 'none',
+      '-d': 'number',
+      '--max-depth': 'number',
+      '--exclude': 'string',
+      '-H': 'none',
+      '-h': 'none',
+      '--human-readable': 'none',
+      '--inodes': 'none',
+      '-k': 'none',
+      '-L': 'none',
+      '--dereference': 'none',
+      '-l': 'none',
+      '-m': 'none',
+      '-P': 'none',
+      '-S': 'none',
+      '--separate-dirs': 'none',
+      '--si': 'none',
+      '-s': 'none',
+      '--summarize': 'none',
+      '-t': 'string',
+      '--threshold': 'string',
+      '--time': 'none',
+      '-x': 'none',
+      '--one-file-system': 'none',
+      '--help': 'none',
+      '--version': 'none',
+    },
+  },
   tree: {
     safeFlags: {
       // Listing options
@@ -668,13 +709,11 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
       '-P': 'string', // Include pattern
       '-I': 'string', // Exclude pattern
       '--gitignore': 'none',
-      '--gitfile': 'string',
       '--ignore-case': 'none',
       '--matchdirs': 'none',
       '--metafirst': 'none',
       '--prune': 'none',
       '--info': 'none',
-      '--infofile': 'string',
       '--noreport': 'none',
       '--charset': 'string',
       '--filelimit': 'number',
@@ -1456,7 +1495,6 @@ const READONLY_COMMANDS = [
   'uname',
   'free',
   'df',
-  'du',
   'locale',
   'groups',
   'nproc',
