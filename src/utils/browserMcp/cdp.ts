@@ -75,6 +75,7 @@ export class CdpClient {
       for (const part of parts) this.onMessage(part)
     })
     fromChrome.on('close', () => this.onClose())
+    fromChrome.resume()
     for (const stream of [toChrome, fromChrome]) {
       stream.on('error', err => {
         logForDebugging(`[browser] CDP pipe error: ${err}`)

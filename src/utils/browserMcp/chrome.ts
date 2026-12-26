@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import type { Readable, Writable } from 'node:stream'
 import {
   existsSync,
   mkdirSync,
@@ -98,7 +99,8 @@ function resolveChromePath(): string | undefined {
 
 export type LaunchedChrome = {
   proc: ChildProcess
-  /** Only on Windows; elsewhere CDP runs over fds 3 and 4 of `proc`. */
+  /** Private connection. Without it, connect to browserWSEndpoint. */
+  pipe?: { toChrome: Writable; fromChrome: Readable }
   browserWSEndpoint?: string
 }
 
@@ -269,13 +271,117 @@ async function readDevToolsPort(
   )
 }
 
+// Starts Chrome with two private pipes and copies them to our stdin and stdout.
+// Bun can't pass extra pipes to a child on Windows, but .NET can. Chrome quits
+// when its pipe closes, which also covers this helper or cloode being killed.
+export const WINDOWS_PIPE_HELPER = `
+$ErrorActionPreference = 'Stop'
+$exe = $env:CLOODE_CHROME_EXE; $arguments = $env:CLOODE_CHROME_ARGS
+$env:CLOODE_CHROME_EXE = $null; $env:CLOODE_CHROME_ARGS = $null
+$toChrome = New-Object IO.Pipes.AnonymousPipeServerStream('Out', 'Inheritable')
+$fromChrome = New-Object IO.Pipes.AnonymousPipeServerStream('In', 'Inheritable')
+$start = New-Object Diagnostics.ProcessStartInfo
+$start.FileName = $exe
+$start.UseShellExecute = $false
+$start.Arguments = '--remote-debugging-pipe --remote-debugging-io-pipes=' + $toChrome.GetClientHandleAsString() + ',' + $fromChrome.GetClientHandleAsString() + ' ' + $arguments
+$chrome = [Diagnostics.Process]::Start($start)
+$toChrome.DisposeLocalCopyOfClientHandle(); $fromChrome.DisposeLocalCopyOfClientHandle()
+[Console]::Error.WriteLine('chrome-pid=' + $chrome.Id)
+$in = [Console]::OpenStandardInput().CopyToAsync($toChrome)
+$out = $fromChrome.CopyToAsync([Console]::OpenStandardOutput())
+[void][Threading.Tasks.Task]::WaitAny($in, $out)
+$toChrome.Dispose()
+[void]$chrome.WaitForExit(5000)
+[Environment]::Exit(0)
+`
+
+/** Quotes an argument the way Windows programs split their command line. */
+export function quoteWindowsArg(arg: string): string {
+  if (arg && !/[\s"]/.test(arg)) return arg
+  return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`
+}
+
+/** Checks that Chrome answers over the pipes. CdpClient's own ids start at 1. */
+export async function waitForReply(
+  toChrome: Writable,
+  fromChrome: Readable,
+  timeoutMs: number,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onData = (_chunk: Buffer) => {}
+  try {
+    await new Promise<void>((resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('Chrome did not answer')),
+        timeoutMs,
+      )
+      onData = chunk => {
+        if (chunk.at(-1) === 0) resolve()
+      }
+      fromChrome.on('data', onData)
+      toChrome.write('{"id":0,"method":"Browser.getVersion"}\0')
+    })
+  } finally {
+    clearTimeout(timer)
+    fromChrome.off('data', onData)
+    fromChrome.pause()
+  }
+}
+
+async function launchOnWindowsWithPipe(
+  exe: string,
+  args: string[],
+): Promise<{ proc: ChildProcess; chromePid: number }> {
+  const proc = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PIPE_HELPER],
+    {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: {
+        ...process.env,
+        CLOODE_CHROME_EXE: exe,
+        CLOODE_CHROME_ARGS: args.map(quoteWindowsArg).join(' '),
+      },
+    },
+  )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const chromePid = await new Promise<number>((resolve, reject) => {
+      let stderr = ''
+      proc.stderr!.on('data', chunk => {
+        stderr += chunk
+        const pid = /chrome-pid=(\d+)/.exec(stderr)?.[1]
+        if (pid) resolve(Number(pid))
+      })
+      proc.on('error', reject)
+      proc.on('exit', () => reject(new Error(stderr.trim() || 'it exited')))
+      timer = setTimeout(() => reject(new Error('it timed out')), 20_000)
+    })
+    try {
+      await waitForReply(proc.stdin!, proc.stdout!, 10_000)
+    } catch (error) {
+      // It would keep the profile locked for the next attempt
+      process.kill(chromePid)
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      throw error
+    }
+    return { proc, chromePid }
+  } catch (error) {
+    proc.kill()
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Launch the user's installed Chrome with a persistent profile and a DevTools
  * connection.
  *
  * SECURITY: a `--remote-debugging-port` has no authentication, so any local
- * process could control the logged-in browser. Use the private pipe instead,
- * except on Windows, where Bun doesn't pass fds 3/4 to children.
+ * process could control the logged-in browser. Use private pipes instead. The
+ * port is only a fallback for Windows computers where the helper can't run.
  */
 export async function launchChrome(): Promise<LaunchedChrome> {
   const exe = resolveChromePath()
@@ -293,10 +399,7 @@ export async function launchChrome(): Promise<LaunchedChrome> {
   // instance instead of handing off to it (which never writes the port file).
   reapOrphanChrome(profile)
 
-  const usePipe = process.platform !== 'win32'
-  const args = [
-    // Port 0 → Chrome picks a free port, written to DevToolsActivePort
-    usePipe ? '--remote-debugging-pipe' : '--remote-debugging-port=0',
+  const commonArgs = [
     `--user-data-dir=${profile}`,
     '--no-first-run',
     '--no-default-browser-check',
@@ -309,6 +412,25 @@ export async function launchChrome(): Promise<LaunchedChrome> {
     'about:blank',
   ]
   logForDebugging(`[browser] launching ${exe}`)
+  if (process.platform === 'win32') {
+    try {
+      const { proc, chromePid } = await launchOnWindowsWithPipe(exe, commonArgs)
+      writeFileSync(chromePidFile(profile), String(chromePid), 'utf8')
+      return { proc, pipe: { toChrome: proc.stdin!, fromChrome: proc.stdout! } }
+    } catch (error) {
+      logForDebugging(
+        `[browser] private connection failed, using a local port: ${error}`,
+        { level: 'warn' },
+      )
+    }
+  }
+
+  const usePipe = process.platform !== 'win32'
+  const args = [
+    // Port 0 → Chrome picks a free port, written to DevToolsActivePort
+    usePipe ? '--remote-debugging-pipe' : '--remote-debugging-port=0',
+    ...commonArgs,
+  ]
   const proc = spawn(exe, args, {
     stdio: usePipe
       ? ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']
@@ -340,7 +462,13 @@ export async function launchChrome(): Promise<LaunchedChrome> {
   if (usePipe) {
     // Commands sent before Chrome is ready wait in the pipe.
     await Promise.race([new Promise(r => setTimeout(r, 200)), spawnFailed])
-    return { proc }
+    return {
+      proc,
+      pipe: {
+        toChrome: proc.stdio[3] as Writable,
+        fromChrome: proc.stdio[4] as Readable,
+      },
+    }
   }
 
   const port = await Promise.race([

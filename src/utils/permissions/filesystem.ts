@@ -19,7 +19,12 @@ import {
 import type { z } from 'zod/v4'
 import { getOriginalCwd, getSessionId } from '../../bootstrap/state.js'
 import { checkStatsigFeatureGate_CACHED_MAY_BE_STALE } from '../../services/analytics/growthbook.js'
-import type { AnyObject, Tool, ToolPermissionContext } from '../../Tool.js'
+import {
+  type AnyObject,
+  getEmptyToolPermissionContext,
+  type Tool,
+  type ToolPermissionContext,
+} from '../../Tool.js'
 import { FILE_READ_TOOL_NAME } from '../../tools/FileReadTool/prompt.js'
 import { getCwd } from '../cwd.js'
 import { getClaudeConfigHomeDir } from '../envUtils.js'
@@ -53,6 +58,8 @@ import { createReadRuleSuggestion } from './PermissionUpdate.js'
 import type { PermissionUpdate } from './PermissionUpdateSchema.js'
 import { getRuleByContentsForToolName } from './permissions.js'
 import { isUncPath } from '../uncPath.js'
+import { permissionRuleValueToString } from './permissionRuleParser.js'
+import { matchWildcardPattern } from './shellRuleMatching.js'
 
 declare const MACRO: { VERSION: string }
 
@@ -956,6 +963,30 @@ function getPatternsByRoot(
     patternsForRoot.set(relativePattern, rule)
   }
   return patternsByRoot
+}
+
+/** For hook `if` conditions: `Read(.env)`, `Edit(src/**)`, `Read(~/.ssh/**)`. */
+export function fileMatchesPattern(
+  path: string,
+  pattern: string,
+  toolType: 'edit' | 'read',
+): boolean {
+  const toolName =
+    toolType === 'edit' ? FILE_EDIT_TOOL_NAME : FILE_READ_TOOL_NAME
+  const context: ToolPermissionContext = {
+    ...getEmptyToolPermissionContext(),
+    alwaysDenyRules: {
+      session: [
+        permissionRuleValueToString({ toolName, ruleContent: pattern }),
+      ],
+    },
+  }
+  return (
+    matchWildcardPattern(pattern, path) ||
+    getPathsForPermissionCheck(expandPath(path)).some(
+      p => matchingRuleForPath(p, context, toolType, 'deny') !== null,
+    )
+  )
 }
 
 /**

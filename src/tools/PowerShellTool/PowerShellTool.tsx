@@ -42,6 +42,9 @@ import { powershellToolHasPermission } from './powershellPermissions.js';
 import { getDefaultTimeoutMs, getMaxTimeoutMs, getPrompt } from './prompt.js';
 import { hasSyncSecurityConcerns, isReadOnlyCommand, resolveToCanonical } from './readOnlyValidation.js';
 import { findDeniedCommand } from './strictRules.js';
+import { getCwd } from '../../utils/cwd.js';
+import { readAllCommands } from '../../utils/permissions/guardrails.js';
+import { matchWildcardPattern, permissionRuleExtractPrefix } from '../../utils/permissions/shellRuleMatching.js';
 import { POWERSHELL_TOOL_NAME } from './toolName.js';
 import { renderToolResultMessage, renderToolUseErrorMessage, renderToolUseMessage, renderToolUseProgressMessage, renderToolUseQueuedMessage } from './UI.js';
 
@@ -371,6 +374,19 @@ export const PowerShellTool = buildTool({
     }
     return {
       result: true
+    };
+  },
+  async preparePermissionMatcher({
+    command
+  }) {
+    // Like Bash: a hook for `git push` also runs for `cmd /c "git push"`
+    const lines = [command, ...((await readAllCommands(command, getCwd(), 'powershell')) ?? []).map(c => {
+      const [program = '', ...args] = c.original ?? c.argv;
+      return [program.split(/[/\\]/).pop(), ...args].join(' ');
+    })].map(l => l.toLowerCase());
+    return pattern => {
+      const prefix = permissionRuleExtractPrefix(pattern)?.toLowerCase();
+      return lines.some(l => prefix != null ? l === prefix || l.startsWith(`${prefix} `) : matchWildcardPattern(pattern.toLowerCase(), l));
     };
   },
   async checkPermissions(input: PowerShellToolInput, context: Parameters<Tool['checkPermissions']>[1]): Promise<PermissionResult> {

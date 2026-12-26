@@ -1006,6 +1006,9 @@ if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }`
     // bash `read -r line` returns exit 1 (EOF before delimiter) — the
     // variable IS populated but `if read -r line; then ...` skips the
     // branch. See gh-30509 / CC-161.
+    child.stdin.on('error', err => {
+      logForDebugging(`Hooks: async hook closed stdin early: ${err}`)
+    })
     child.stdin.write(jsonInput + '\n', 'utf8')
     child.stdin.end()
     stdinWritten = true
@@ -2499,10 +2502,34 @@ async function* executeHooks({
         return
       }
 
-      // Try JSON parsing first
       const { json, plainText, validationError } = parseHookOutput(
         result.stdout,
       )
+
+      // Exit code 2 always blocks, whatever the hook printed
+      if (result.status === 2) {
+        emitHookResponse({
+          hookId,
+          hookName,
+          hookEvent,
+          output: result.output,
+          stdout: result.stdout,
+          stderr: result.stderr,
+          exitCode: result.status,
+          outcome: 'error',
+        })
+        const reason =
+          json && isSyncHookJSONOutput(json) ? json.reason : undefined
+        yield {
+          blockingError: {
+            blockingError: `[${hook.command}]: ${result.stderr || reason || 'No stderr output'}`,
+            command: hook.command,
+          },
+          outcome: 'blocking' as const,
+          hook,
+        }
+        return
+      }
 
       if (validationError) {
         emitHookResponse({
@@ -2642,29 +2669,6 @@ async function* executeHooks({
             durationMs,
           }),
           outcome: 'success' as const,
-          hook,
-        }
-        return
-      }
-
-      // Hooks with exit code 2 provide blocking feedback
-      if (result.status === 2) {
-        emitHookResponse({
-          hookId,
-          hookName,
-          hookEvent,
-          output: result.output,
-          stdout: result.stdout,
-          stderr: result.stderr,
-          exitCode: result.status,
-          outcome: 'error',
-        })
-        yield {
-          blockingError: {
-            blockingError: `[${hook.command}]: ${result.stderr || 'No stderr output'}`,
-            command: hook.command,
-          },
-          outcome: 'blocking' as const,
           hook,
         }
         return
@@ -2909,8 +2913,9 @@ async function* executeHooks({
     // Invoke session hook callback if this is a command/prompt/function hook (not a callback hook)
     if (appState && result.hook.type !== 'callback') {
       const sessionId = getSessionId()
-      // Use empty string as matcher when matchQuery is undefined (e.g., for Stop hooks)
-      const matcher = matchQuery ?? ''
+      // '' finds the hook under any matcher. matchQuery is a tool name, which
+      // isn't equal to a matcher like "Edit|Write".
+      const matcher = ''
       const hookEntry = getSessionHookCallback(
         appState,
         sessionId,
@@ -3317,7 +3322,7 @@ async function executeHooksOutsideREPL({
 
         // Parse JSON for any messages to print out.
         const { json, validationError } = parseHookOutput(result.stdout)
-        if (validationError) {
+        if (validationError && result.status !== 2) {
           // Validation error is logged via logForDebugging and returned in output
           throw new Error(validationError)
         }

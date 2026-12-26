@@ -35,11 +35,12 @@ import { isEnvTruthy } from '../envUtils.js'
 import { expandPath } from '../path.js'
 import { getPlatform, type Platform } from '../platform.js'
 import { settingsChangeDetector } from '../settings/changeDetector.js'
-import { SETTING_SOURCES, type SettingSource } from '../settings/constants.js'
+import { isSettingSourceEnabled, SETTING_SOURCES, type SettingSource } from '../settings/constants.js'
 import { getManagedSettingsDropInDir } from '../settings/managedPath.js'
 import {
   getInitialSettings,
   getSettings_DEPRECATED,
+  getTrustedSettings,
   getSettingsFilePathForSource,
   getSettingsForSource,
   getSettingsRootPathForSource,
@@ -355,7 +356,8 @@ export function convertToSandboxRuntimeConfig(
   // Ripgrep config for sandbox. User settings take priority; otherwise pass our rg.
   // In embedded mode (argv0='rg' dispatch), sandbox-runtime spawns with argv0 set.
   const { rgPath, rgArgs, argv0 } = ripgrepCommand()
-  const ripgrepConfig = settings.sandbox?.ripgrep ?? {
+  // SECURITY: this runs outside the sandbox, so a project can't choose it
+  const ripgrepConfig = getTrustedSettings().sandbox?.ripgrep ?? {
     command: rgPath,
     args: rgArgs,
     argv0,
@@ -467,6 +469,27 @@ const checkDependencies = memoize((): SandboxDependencyCheck => {
   })
 })
 
+/**
+ * SECURITY: a project's settings.json can make the sandbox stricter than the
+ * user chose, not looser. settings.local.json can do both, as /sandbox saves there.
+ */
+function sandboxChoice(
+  key:
+    | 'enabled'
+    | 'autoAllowBashIfSandboxed'
+    | 'allowUnsandboxedCommands'
+    | 'failIfUnavailable',
+  looser: boolean,
+): boolean | undefined {
+  const merged = getSettings_DEPRECATED()?.sandbox?.[key]
+  if (merged !== looser || !isSettingSourceEnabled('userSettings')) return merged
+  const setLater = (
+    ['localSettings', 'flagSettings', 'policySettings'] as const
+  ).some(source => getSettingsForSource(source)?.sandbox?.[key] !== undefined)
+  const user = getSettingsForSource('userSettings')?.sandbox?.[key]
+  return setLater ? merged : (user ?? merged)
+}
+
 // `remote-control --sandbox`. Read at startup, before a project's settings can
 // change the environment.
 const SANDBOX_FORCED = isEnvTruthy(process.env.CLAUDE_CODE_FORCE_SANDBOX)
@@ -474,8 +497,7 @@ const SANDBOX_FORCED = isEnvTruthy(process.env.CLAUDE_CODE_FORCE_SANDBOX)
 function getSandboxEnabledSetting(): boolean {
   if (SANDBOX_FORCED) return true
   try {
-    const settings = getSettings_DEPRECATED()
-    return settings?.sandbox?.enabled ?? false
+    return sandboxChoice('enabled', false) ?? false
   } catch (error) {
     logForDebugging(`Failed to get settings for sandbox check: ${error}`)
     return false
@@ -483,21 +505,18 @@ function getSandboxEnabledSetting(): boolean {
 }
 
 function isAutoAllowBashIfSandboxedEnabled(): boolean {
-  const settings = getSettings_DEPRECATED()
-  return settings?.sandbox?.autoAllowBashIfSandboxed ?? true
+  return sandboxChoice('autoAllowBashIfSandboxed', true) ?? true
 }
 
 function areUnsandboxedCommandsAllowed(): boolean {
-  const settings = getSettings_DEPRECATED()
-  return settings?.sandbox?.allowUnsandboxedCommands ?? true
+  return sandboxChoice('allowUnsandboxedCommands', true) ?? true
 }
 
 function isSandboxRequired(): boolean {
   if (SANDBOX_FORCED) return true
-  const settings = getSettings_DEPRECATED()
   return (
     getSandboxEnabledSetting() &&
-    (settings?.sandbox?.failIfUnavailable ?? false)
+    (sandboxChoice('failIfUnavailable', false) ?? false)
   )
 }
 

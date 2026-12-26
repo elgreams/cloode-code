@@ -1,4 +1,6 @@
+import mergeWith from 'lodash-es/mergeWith.js'
 import { resetSdkInitState } from '../../bootstrap/state.js'
+import { isSettingSourceEnabled } from '../settings/constants.js'
 import { isRestrictedToPluginOnly } from '../settings/pluginOnlyPolicy.js'
 // Import as module object so spyOn works in tests (direct imports bypass spies)
 import * as settingsModule from '../settings/settings.js'
@@ -7,12 +9,23 @@ import type { HooksSettings } from '../settings/types.js'
 
 let initialHooksConfig: HooksSettings | null = null
 
+const USER_SOURCES = ['userSettings', 'flagSettings', 'policySettings'] as const
+
+/** Whether settings that a repo can't provide turn off all hooks. */
+export function areHooksDisabledByUser(): boolean {
+  return USER_SOURCES.filter(isSettingSourceEnabled).some(
+    source =>
+      settingsModule.getSettingsForSource(source)?.disableAllHooks === true,
+  )
+}
+
 /**
  * Get hooks from allowed sources.
  * If allowManagedHooksOnly is set in policySettings, only managed hooks are returned.
  * If disableAllHooks is set in policySettings, no hooks are returned.
- * If disableAllHooks is set in non-managed settings, only managed hooks are returned
+ * If the user set disableAllHooks, only managed hooks are returned
  * (non-managed settings cannot disable managed hooks).
+ * If a project set it, only that project's hooks are left out.
  * Otherwise, returns merged hooks from all sources (backwards compatible).
  */
 function getHooksFromAllowedSources(): HooksSettings {
@@ -40,12 +53,26 @@ function getHooksFromAllowedSources(): HooksSettings {
     return policySettings?.hooks ?? {}
   }
 
+  // If the user disabled hooks, only managed hooks still run
+  // (non-managed settings cannot override managed hooks)
+  if (areHooksDisabledByUser()) {
+    return policySettings?.hooks ?? {}
+  }
+
   const mergedSettings = settingsModule.getSettings_DEPRECATED()
 
-  // If disableAllHooks is set in non-managed settings, only managed hooks still run
-  // (non-managed settings cannot override managed hooks)
+  // SECURITY: a project can turn off its own hooks, but not the user's, which
+  // may be there to block things
   if (mergedSettings.disableAllHooks === true) {
-    return policySettings?.hooks ?? {}
+    return USER_SOURCES.filter(isSettingSourceEnabled).reduce<HooksSettings>(
+      (hooks, source) =>
+        mergeWith(
+          hooks,
+          settingsModule.getSettingsForSource(source)?.hooks,
+          settingsModule.settingsMergeCustomizer,
+        ),
+      {},
+    )
   }
 
   // Otherwise, use all hooks (merged from all sources) - backwards compatible
@@ -67,7 +94,7 @@ export function shouldAllowManagedHooksOnly(): boolean {
   // If disableAllHooks is set but NOT from managed settings,
   // treat as managed-only (non-managed hooks disabled, managed hooks still run)
   if (
-    settingsModule.getSettings_DEPRECATED().disableAllHooks === true &&
+    areHooksDisabledByUser() &&
     policySettings?.disableAllHooks !== true
   ) {
     return true

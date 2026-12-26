@@ -37,10 +37,10 @@ import { expandPath } from '../../utils/path.js'
 import {
   assertWriteTargetUnchanged,
   checkWritePermissionForTool,
+  fileMatchesPattern,
   matchingRuleForInput,
 } from '../../utils/permissions/filesystem.js'
 import type { PermissionDecision } from '../../utils/permissions/PermissionResult.js'
-import { matchWildcardPattern } from '../../utils/permissions/shellRuleMatching.js'
 import { FILE_UNEXPECTEDLY_MODIFIED_ERROR } from '../FileEditTool/constants.js'
 import { gitDiffSchema, hunkSchema } from '../FileEditTool/types.js'
 import { FILE_WRITE_TOOL_NAME, getWriteToolDescription } from './prompt.js'
@@ -132,7 +132,7 @@ export const FileWriteTool = buildTool({
     }
   },
   async preparePermissionMatcher({ file_path }) {
-    return pattern => matchWildcardPattern(pattern, file_path)
+    return pattern => fileMatchesPattern(file_path, pattern, 'edit')
   },
   async checkPermissions(input, context): Promise<PermissionDecision> {
     const appState = context.getAppState()

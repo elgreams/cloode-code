@@ -178,6 +178,8 @@ function handleFileSystemError(error: unknown, path: string): void {
 export function parseSettingsFile(path: string): {
   settings: SettingsJson | null
   errors: ValidationError[]
+  /** Some values were invalid and are left out of `settings` */
+  partial?: boolean
 } {
   const cached = getCachedParsedFile(path)
   if (cached) {
@@ -186,6 +188,7 @@ export function parseSettingsFile(path: string): {
     return {
       settings: cached.settings ? clone(cached.settings) : null,
       errors: cached.errors,
+      partial: cached.partial,
     }
   }
   const result = parseSettingsFileUncached(path)
@@ -195,12 +198,48 @@ export function parseSettingsFile(path: string): {
   return {
     settings: result.settings ? clone(result.settings) : null,
     errors: result.errors,
+    partial: result.partial,
   }
+}
+
+/**
+ * Removes only the values that failed validation, so that one typo doesn't also
+ * switch off the file's deny rules and hooks.
+ */
+function withoutInvalidValues(
+  data: unknown,
+  error: z.ZodError,
+): SettingsJson | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+  const copy = clone(data) as Record<PropertyKey, unknown>
+  for (let round = 0; round < 10; round++) {
+    // Last first, so that removing an array item doesn't shift the others
+    for (const issue of [...error.issues].reverse()) {
+      const parents: Record<PropertyKey, unknown>[] = [copy]
+      for (const key of issue.path) {
+        const next = parents.at(-1)![key]
+        if (!next || typeof next !== 'object') break
+        parents.push(next as Record<PropertyKey, unknown>)
+      }
+      // If a required value is missing, what needs it has to go instead
+      let depth = Math.min(issue.path.length, parents.length) - 1
+      if (depth >= 0 && !(issue.path[depth]! in parents[depth]!)) depth--
+      if (depth < 0) return null
+      const [parent, key] = [parents[depth]!, issue.path[depth]!]
+      if (Array.isArray(parent)) parent.splice(Number(key), 1)
+      else delete parent[key]
+    }
+    const result = SettingsSchema().safeParse(copy)
+    if (result.success) return result.data
+    error = result.error
+  }
+  return null
 }
 
 function parseSettingsFileUncached(path: string): {
   settings: SettingsJson | null
   errors: ValidationError[]
+  partial?: boolean
 } {
   try {
     const { resolvedPath } = safeResolvePath(getFsImplementation(), path)
@@ -220,7 +259,11 @@ function parseSettingsFileUncached(path: string): {
 
     if (!result.success) {
       const errors = formatZodError(result.error, path)
-      return { settings: null, errors: [...ruleWarnings, ...errors] }
+      return {
+        settings: withoutInvalidValues(data, result.error),
+        errors: [...ruleWarnings, ...errors],
+        partial: true,
+      }
     }
 
     return { settings: result.data, errors: ruleWarnings }
@@ -437,7 +480,10 @@ export function updateSettingsForSource(
     // cache — mergeWith below mutates its target (including nested refs),
     // and mutating the cached object would leak unpersisted state if the
     // write fails before resetSettingsCache().
-    let existingSettings = getSettingsForSourceUncached(source)
+    // A file with invalid values is read again below, so they aren't lost.
+    let existingSettings = parseSettingsFile(filePath).partial
+      ? null
+      : getSettingsForSourceUncached(source)
 
     // If validation failed, check if file exists with a JSON syntax error
     if (!existingSettings) {

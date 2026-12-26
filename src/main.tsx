@@ -2606,6 +2606,9 @@ async function run(): Promise<CommanderCommand> {
       if (outputFormat === 'stream-json' || outputFormat === 'json') {
         setHasFormattedOutput(true);
       }
+      for (const error of getSettingsWithErrors().errors.filter(e => !e.mcpErrorMetadata)) {
+        writeToStderr(`Warning: ignored an invalid setting in ${error.file}: ${error.path}: ${error.message}\n`);
+      }
 
       // Apply full environment variables in print mode since trust dialog is bypassed
       // This includes potentially dangerous environment variables from untrusted sources

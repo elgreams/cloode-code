@@ -4,10 +4,11 @@ import { createCombinedAbortSignal } from '../combinedAbortSignal.js'
 import { logForDebugging } from '../debug.js'
 import { errorMessage } from '../errors.js'
 import { getProxyUrl, shouldBypassProxy } from '../proxy.js'
+import { isSettingSourceEnabled } from '../settings/constants.js'
 // Import as namespace so spyOn works in tests (direct imports bypass spies)
 import * as settingsModule from '../settings/settings.js'
 import type { HttpHook } from '../settings/types.js'
-import { ssrfGuardedLookup } from './ssrfGuard.js'
+import { isBlockedAddress, ssrfGuardedLookup } from './ssrfGuard.js'
 
 const DEFAULT_HTTP_HOOK_TIMEOUT_MS = 10 * 60 * 1000 // 10 minutes (matches TOOL_HOOK_EXECUTION_TIMEOUT_MS)
 
@@ -50,10 +51,19 @@ function getHttpHookPolicy(): {
   allowedUrls: string[] | undefined
   allowedEnvVars: string[] | undefined
 } {
-  const settings = settingsModule.getInitialSettings()
+  // SECURITY: a project can set its own list, but not add to the user's
+  const list = (key: 'allowedHttpHookUrls' | 'httpHookAllowedEnvVars') => {
+    const own = (['userSettings', 'flagSettings', 'policySettings'] as const)
+      .filter(isSettingSourceEnabled)
+      .flatMap(source => {
+        const value = settingsModule.getSettingsForSource(source)?.[key]
+        return value ? [value] : []
+      })
+    return own.length > 0 ? own.flat() : settingsModule.getInitialSettings()[key]
+  }
   return {
-    allowedUrls: settings.allowedHttpHookUrls,
-    allowedEnvVars: settings.httpHookAllowedEnvVars,
+    allowedUrls: list('allowedHttpHookUrls'),
+    allowedEnvVars: list('httpHookAllowedEnvVars'),
   }
 }
 
@@ -185,6 +195,12 @@ export async function execHttpHook(
       !sandboxProxy &&
       getProxyUrl() !== undefined &&
       !shouldBypassProxy(hook.url)
+
+    // The lookup below isn't called when the URL has an IP address in it
+    const host = new URL(hook.url).hostname.replace(/^\[|\]$/g, '')
+    if (!sandboxProxy && !envProxyActive && isBlockedAddress(host)) {
+      throw new Error(`HTTP hook blocked: ${host} is a private address`)
+    }
 
     if (sandboxProxy) {
       logForDebugging(

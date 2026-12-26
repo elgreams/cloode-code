@@ -7,7 +7,8 @@ import { SAFE_ENV_VARS } from '../../utils/managedEnvConstants.js'
 import { getPermissionRulesForSource } from '../../utils/permissions/permissionsLoader.js'
 
 function hasHooks(settings: SettingsJson | null): boolean {
-  if (settings === null || settings.disableAllHooks) {
+  // Not disableAllHooks: another file can turn hooks back on
+  if (settings === null) {
     return false
   }
   if (settings.statusLine) {

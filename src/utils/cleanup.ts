@@ -15,6 +15,7 @@ import { getProjectsDir } from './sessionStorage.js'
 import { getSettingsWithAllErrors } from './settings/allErrors.js'
 import {
   getSettings_DEPRECATED,
+  getTrustedSettings,
   rawSettingsContainsKey,
 } from './settings/settings.js'
 import { TOOL_RESULTS_SUBDIR } from './toolResultStorage.js'
@@ -23,9 +24,12 @@ import { cleanupStaleAgentWorktrees } from './worktree.js'
 const DEFAULT_CLEANUP_PERIOD_DAYS = 30
 
 function getCutoffDate(): Date {
-  const settings = getSettings_DEPRECATED() || {}
-  const cleanupPeriodDays =
-    settings.cleanupPeriodDays ?? DEFAULT_CLEANUP_PERIOD_DAYS
+  // SECURITY: this deletes every project's chats, so a project's settings may
+  // only ask to keep them for longer
+  const cleanupPeriodDays = Math.max(
+    getTrustedSettings().cleanupPeriodDays ?? DEFAULT_CLEANUP_PERIOD_DAYS,
+    getSettings_DEPRECATED()?.cleanupPeriodDays ?? 0,
+  )
   const cleanupPeriodMs = cleanupPeriodDays * 24 * 60 * 60 * 1000
   return new Date(Date.now() - cleanupPeriodMs)
 }
