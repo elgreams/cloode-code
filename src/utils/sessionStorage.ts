@@ -565,6 +565,8 @@ class Project {
   private flushTimer: ReturnType<typeof setTimeout> | null = null
   private activeDrain: Promise<void> | null = null
   private FLUSH_INTERVAL_MS = 100
+  private endsWithNewline = new Set<string>()
+  private lastWriteFailed = false
   private readonly MAX_CHUNK_BYTES = 100 * 1024 * 1024
 
   constructor() {}
@@ -628,52 +630,43 @@ class Project {
       if (this.writeQueues.size > 0) {
         this.scheduleDrain()
       }
-    }, this.FLUSH_INTERVAL_MS)
+    }, this.lastWriteFailed ? 5000 : this.FLUSH_INTERVAL_MS)
   }
 
   private async appendToFile(filePath: string, data: string): Promise<void> {
+    // After a crash or a full disk the file can end in half an entry
+    if (!this.endsWithNewline.has(filePath) && endsMidLine(filePath)) {
+      data = '\n' + data
+    }
+    this.endsWithNewline.delete(filePath)
     try {
       await fsAppendFile(filePath, data, { mode: 0o600 })
     } catch {
       // Directory may not exist — some NFS-like filesystems return
       // unexpected error codes, so don't discriminate on code.
       await mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
-      await fsAppendFile(filePath, data, { mode: 0o600 })
+      await fsAppendFile(
+        filePath,
+        endsMidLine(filePath) && !data.startsWith('\n') ? '\n' + data : data,
+        { mode: 0o600 },
+      )
     }
+    this.endsWithNewline.add(filePath)
   }
 
   private async drainWriteQueue(): Promise<void> {
+    this.lastWriteFailed = false
     for (const [filePath, queue] of this.writeQueues) {
-      if (queue.length === 0) {
-        continue
-      }
       const batch = queue.splice(0)
-
-      let content = ''
-      const resolvers: Array<() => void> = []
-
-      for (const { entry, resolve } of batch) {
-        const line = jsonStringify(entry) + '\n'
-
-        if (content.length + line.length >= this.MAX_CHUNK_BYTES) {
-          // Flush chunk and resolve its entries before starting a new one
-          await this.appendToFile(filePath, content)
-          for (const r of resolvers) {
-            r()
-          }
-          resolvers.length = 0
-          content = ''
-        }
-
-        content += line
-        resolvers.push(resolve)
-      }
-
-      if (content.length > 0) {
-        await this.appendToFile(filePath, content)
-        for (const r of resolvers) {
-          r()
-        }
+      try {
+        await this.writeBatch(filePath, batch)
+      } catch (error) {
+        // Try again later. Later messages point back at these, so without them
+        // a resumed session would lose everything before this point. Entries
+        // that did get written are recognized by their uuid when loading.
+        queue.unshift(...batch)
+        this.lastWriteFailed = true
+        logError(error)
       }
     }
 
@@ -681,6 +674,38 @@ class Project {
     for (const [filePath, queue] of this.writeQueues) {
       if (queue.length === 0) {
         this.writeQueues.delete(filePath)
+      }
+    }
+  }
+
+  private async writeBatch(
+    filePath: string,
+    batch: Array<{ entry: Entry; resolve: () => void }>,
+  ): Promise<void> {
+    let content = ''
+    const resolvers: Array<() => void> = []
+
+    for (const { entry, resolve } of batch) {
+      const line = jsonStringify(entry) + '\n'
+
+      if (content.length + line.length >= this.MAX_CHUNK_BYTES) {
+        // Flush chunk and resolve its entries before starting a new one
+        await this.appendToFile(filePath, content)
+        for (const r of resolvers) {
+          r()
+        }
+        resolvers.length = 0
+        content = ''
+      }
+
+      content += line
+      resolvers.push(resolve)
+    }
+
+    if (content.length > 0) {
+      await this.appendToFile(filePath, content)
+      for (const r of resolvers) {
+        r()
       }
     }
   }
@@ -2038,6 +2063,21 @@ function applySnipRemovals(messages: Map<UUID, TranscriptMessage>): void {
   })
 }
 
+/** Drops unusable parts of a saved message. False if nothing usable is left. */
+function repairMessage(entry: TranscriptMessage): boolean {
+  if (entry.type === 'attachment') return !!entry.attachment
+  if (entry.type !== 'user' && entry.type !== 'assistant') return true
+  const { message } = entry
+  if (!message?.content) return false
+  if (Array.isArray(message.content)) {
+    const blocks = message.content as unknown[]
+    if (blocks.some(b => !b)) {
+      message.content = blocks.filter(Boolean) as typeof message.content
+    }
+  }
+  return true
+}
+
 /**
  * O(n) single-pass: find the message with the latest timestamp matching a predicate.
  * Replaces the `[...values].filter(pred).sort((a,b) => Date(b)-Date(a))[0]` pattern
@@ -2052,8 +2092,9 @@ function findLatestMessage<T extends { timestamp: string }>(
   for (const m of messages) {
     if (!predicate(m)) continue
     const t = Date.parse(m.timestamp)
-    if (t > maxTime) {
-      maxTime = t
+    // An unreadable time counts as later than what's before it in the file
+    if (!(t <= maxTime)) {
+      if (!Number.isNaN(t)) maxTime = t
       latest = m
     }
   }
@@ -2569,12 +2610,28 @@ export async function fetchLogs(limit?: number): Promise<LogOption[]> {
  * Append an entry to a session file. Creates the parent dir if missing.
  */
 /* eslint-disable custom-rules/no-sync-fs -- sync callers (exit cleanup, materialize) */
+/** Whether the file's last line was cut short, so the next needs a new one. */
+function endsMidLine(path: string): boolean {
+  let fd: number | undefined
+  try {
+    fd = openSync(path, 'r')
+    const { size } = fstatSync(fd)
+    const last = Buffer.alloc(1)
+    return size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a
+  } catch {
+    return false
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
 function appendEntryToFile(
   fullPath: string,
   entry: Record<string, unknown>,
 ): void {
   const fs = getFsImplementation()
-  const line = jsonStringify(entry) + '\n'
+  const line =
+    (endsMidLine(fullPath) ? '\n' : '') + jsonStringify(entry) + '\n'
   try {
     fs.appendFileSync(fullPath, line, { mode: 0o600 })
   } catch {
@@ -3428,7 +3485,11 @@ function walkChainBeforeParse(buf: Buffer): Buffer {
     const parentStart = msgIdx[slot + 2]!
     if (parentStart < 0) break
     const parent = buf.toString('latin1', parentStart, parentStart + UUID_LEN)
+    const child = slot
     slot = uuidToSlot.get(parent)
+    // The parent was never saved, but there are earlier messages. Keep them
+    // all, so that loadTranscriptFile can connect the two.
+    if (slot === undefined && child > 0) return buf
   }
 
   // parseJSONL cost scales with bytes, not entry count. A session can have
@@ -3621,6 +3682,10 @@ export async function loadTranscriptFile(
     // as we see it, chain-resolving through consecutive progress entries, then
     // rewrite any subsequent message whose parentUuid lands in the bridge.
     const progressBridge = new Map<UUID, UUID | null>()
+    const previousByAgent = new Map<string | undefined, UUID>()
+    const savedUuids = new Set(
+      entries.map(e => ('uuid' in e ? e.uuid : undefined)),
+    )
 
     for (const entry of entries) {
       // Legacy progress check runs before the Entry-typed else-if chain —
@@ -3643,6 +3708,23 @@ export async function loadTranscriptFile(
         if (entry.parentUuid && progressBridge.has(entry.parentUuid)) {
           entry.parentUuid = progressBridge.get(entry.parentUuid) ?? null
         }
+        if (!repairMessage(entry)) {
+          // Damaged entry: link what follows to what came before it
+          progressBridge.set(entry.uuid, entry.parentUuid)
+          continue
+        }
+        // If the parent was never saved, continue from the message before it
+        // in the file instead of dropping all the earlier ones.
+        const previous = previousByAgent.get(entry.agentId)
+        if (
+          entry.parentUuid &&
+          previous &&
+          !hasPreservedSegment &&
+          !savedUuids.has(entry.parentUuid)
+        ) {
+          entry.parentUuid = previous
+        }
+        previousByAgent.set(entry.agentId, entry.uuid)
         messages.set(entry.uuid, entry)
         // Compact boundary: prior marble-origami-commit entries reference
         // messages that won't be in the post-boundary chain. The >5MB

@@ -20,7 +20,7 @@ import {
   SandboxRuntimeConfigSchema,
   SandboxViolationStore,
 } from '@anthropic-ai/sandbox-runtime'
-import { realpathSync, rmSync, statSync } from 'fs'
+import { lstatSync, realpathSync, renameSync } from 'fs'
 import { findCanonicalGitRoot } from '../git.js'
 import { readFile } from 'fs/promises'
 import { memoize } from 'lodash-es'
@@ -261,24 +261,23 @@ export function convertToSandboxRuntimeConfig(
   // HEAD + objects/ + refs/. An attacker planting these (plus a config with
   // core.fsmonitor) escapes the sandbox when Claude's unsandboxed git runs.
   //
-  // Unconditionally denying these paths makes sandbox-runtime mount
-  // /dev/null at non-existent ones, which (a) leaves a 0-byte HEAD stub on
-  // the host and (b) breaks `git log HEAD` inside bwrap ("ambiguous argument").
-  // So: if a file exists, denyWrite (ro-bind in place, no stub). If not, scrub
-  // it post-command in scrubBareGitRepoFiles() — planted files are gone before
-  // unsandboxed git runs; inside the command, git is itself sandboxed.
-  bareGitRepoScrubPaths.length = 0
-  const bareGitRepoFiles = ['HEAD', 'objects', 'refs', 'hooks', 'config']
+  // In a real bare repo, protect what git executes. Anywhere else, `config` and
+  // `hooks` are ordinary project folders: note which parts of a repo are missing,
+  // and undo it if a command completes one. See undoPlantedGitRepo().
+  // (Denying paths that don't exist would leave empty files behind on Linux.)
+  missingGitRepoParts.length = 0
   for (const dir of cwd === originalCwd ? [originalCwd] : [originalCwd, cwd]) {
-    for (const gitFile of bareGitRepoFiles) {
-      const p = resolve(dir, gitFile)
-      try {
-        // eslint-disable-next-line custom-rules/no-sync-fs -- refreshConfig() must be sync
-        statSync(p)
-        denyWrite.push(p)
-      } catch {
-        bareGitRepoScrubPaths.push(p)
-      }
+    if (looksLikeGitDir(dir)) {
+      denyWrite.push(
+        ...['HEAD', 'commondir', 'objects', 'refs', 'hooks', 'config']
+          .map(f => join(dir, f))
+          .filter(pathExistsSync),
+      )
+    } else {
+      missingGitRepoParts.push({
+        dir,
+        missing: GIT_DIR_PARTS.filter(f => !pathExistsSync(join(dir, f))),
+      })
     }
   }
 
@@ -399,23 +398,40 @@ let settingsSubscriptionCleanup: (() => void) | undefined
 // undefined = not yet resolved; null = not a worktree or detection failed.
 let worktreeMainRepoPath: string | null | undefined
 
-// Bare-repo files at cwd that didn't exist at config time and should be
-// scrubbed if they appear after a sandboxed command. See anthropics/claude-code#29316.
-const bareGitRepoScrubPaths: string[] = []
+// What git needs to treat a folder as a repo. `commondir` can stand in for
+// objects and refs. HEAD comes first, as moving it is enough.
+const GIT_DIR_PARTS = ['HEAD', 'commondir', 'objects', 'refs']
+const missingGitRepoParts: { dir: string; missing: string[] }[] = []
+
+function pathExistsSync(path: string): boolean {
+  try {
+    // eslint-disable-next-line custom-rules/no-sync-fs -- callers must be sync
+    lstatSync(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function looksLikeGitDir(dir: string): boolean {
+  const has = (f: string) => pathExistsSync(join(dir, f))
+  return has('HEAD') && (has('commondir') || (has('objects') && has('refs')))
+}
 
 /**
- * Delete bare-repo files planted at cwd during a sandboxed command, before
- * Claude's unsandboxed git calls can see them. See the SECURITY block above
- * bareGitRepoFiles. anthropics/claude-code#29316.
+ * SECURITY: if a sandboxed command turned the folder into a bare git repo, move
+ * a new part of it aside before our unsandboxed git runs the hooks and commands
+ * it configures. anthropics/claude-code#29316
  */
-function scrubBareGitRepoFiles(): void {
-  for (const p of bareGitRepoScrubPaths) {
-    try {
+function undoPlantedGitRepo(): void {
+  for (const { dir, missing } of missingGitRepoParts) {
+    for (const part of missing) {
+      if (!looksLikeGitDir(dir)) break
+      const path = join(dir, part)
+      if (!pathExistsSync(path)) continue
       // eslint-disable-next-line custom-rules/no-sync-fs -- cleanupAfterCommand must be sync (Shell.ts:367)
-      rmSync(p, { recursive: true })
-      logForDebugging(`[Sandbox] scrubbed planted bare-repo file: ${p}`)
-    } catch {
-      // ENOENT is the expected common case — nothing was planted
+      renameSync(path, `${path}.moved-by-sandbox-${Date.now()}`)
+      logForDebugging(`[Sandbox] moved aside part of a planted repo: ${path}`)
     }
   }
 }
@@ -846,7 +862,7 @@ async function reset(): Promise<void> {
   settingsSubscriptionCleanup?.()
   settingsSubscriptionCleanup = undefined
   worktreeMainRepoPath = undefined
-  bareGitRepoScrubPaths.length = 0
+  missingGitRepoParts.length = 0
 
   // Clear memoized caches
   checkDependencies.cache.clear?.()
@@ -998,7 +1014,7 @@ export const SandboxManager: ISandboxManager = {
     BaseSandboxManager.annotateStderrWithSandboxFailures,
   cleanupAfterCommand: (): void => {
     BaseSandboxManager.cleanupAfterCommand()
-    scrubBareGitRepoFiles()
+    undoPlantedGitRepo()
   },
 }
 

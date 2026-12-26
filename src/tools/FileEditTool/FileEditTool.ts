@@ -32,6 +32,8 @@ import {
 import { logFileOperation } from '../../utils/fileOperationAnalytics.js'
 import {
   type LineEndingType,
+  losesBytes,
+  NOT_UTF8_MESSAGE,
   readFileSyncWithMetadata,
 } from '../../utils/fileRead.js'
 import { formatFileSize } from '../../utils/format.js'
@@ -213,7 +215,16 @@ export const FileEditTool = buildTool({
         fileBuffer[1] === 0xfe
           ? 'utf16le'
           : 'utf8'
-      fileContent = fileBuffer.toString(encoding).replaceAll('\r\n', '\n')
+      const text = fileBuffer.toString(encoding)
+      if (losesBytes(fileBuffer, text, encoding)) {
+        return {
+          result: false,
+          behavior: 'ask',
+          message: NOT_UTF8_MESSAGE,
+          errorCode: 11,
+        }
+      }
+      fileContent = text.replaceAll('\r\n', '\n')
     } catch (e) {
       if (isENOENT(e)) {
         fileContent = null

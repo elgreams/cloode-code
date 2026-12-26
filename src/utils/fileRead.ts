@@ -48,6 +48,21 @@ export function detectEncodingForResolvedPath(
   return 'utf8'
 }
 
+export const NOT_UTF8_MESSAGE =
+  'This file is not saved as UTF-8, so editing it here would damage some of its characters. Convert it to UTF-8 first, or edit it with a script that uses its encoding.'
+
+/** Whether writing `text` back would change bytes that weren't edited. */
+export function losesBytes(
+  bytes: Buffer,
+  text: string,
+  encoding: BufferEncoding,
+): boolean {
+  return (
+    (encoding !== 'utf8' || text.includes('\uFFFD')) &&
+    !Buffer.from(text, encoding).equals(bytes)
+  )
+}
+
 export function detectLineEndingsForString(content: string): LineEndingType {
   let crlfCount = 0
   let lfCount = 0

@@ -16,7 +16,7 @@ import { logEvent } from 'src/services/analytics/index.js'
 import { getFeatureValue_CACHED_MAY_BE_STALE } from '../services/analytics/growthbook.js'
 import { getCwd } from '../utils/cwd.js'
 import { logForDebugging } from './debug.js'
-import { isENOENT, isFsInaccessible } from './errors.js'
+import { getErrnoCode, isENOENT, isFsInaccessible } from './errors.js'
 import {
   detectEncodingForResolvedPath,
   detectLineEndingsForString,
@@ -449,6 +449,13 @@ export function writeFileSyncAndFlush_DEPRECATED(
       fs.unlinkSync(tempPath)
     } catch (cleanupError) {
       logForDebugging(`Failed to clean up temp file: ${cleanupError}`)
+    }
+
+    // Writing over the original would destroy it if there's no room or the disk
+    // is failing
+    const code = getErrnoCode(atomicError)
+    if (code && ['ENOSPC', 'EDQUOT', 'EFBIG', 'EIO'].includes(code)) {
+      throw atomicError
     }
 
     // Fallback to non-atomic write

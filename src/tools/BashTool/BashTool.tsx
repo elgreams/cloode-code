@@ -46,6 +46,7 @@ import { getDefaultTimeoutMs, getMaxTimeoutMs, getSimplePrompt } from './prompt.
 import { checkReadOnlyConstraints } from './readOnlyValidation.js';
 import { parseSedEditCommand } from './sedEditParser.js';
 import { shouldUseSandbox } from './shouldUseSandbox.js';
+import { losesBytes, NOT_UTF8_MESSAGE } from '../../utils/fileRead.js';
 import { findDeniedCommand, findRunsOrDeletes } from './strictRules.js';
 import { BASH_TOOL_NAME } from './toolName.js';
 import { BackgroundHint, renderToolResultMessage, renderToolUseErrorMessage, renderToolUseMessage, renderToolUseProgressMessage, renderToolUseQueuedMessage } from './UI.js';
@@ -373,9 +374,17 @@ async function applySedEdit(simulatedEdit: {
   const encoding = detectFileEncoding(absoluteFilePath);
   let originalContent: string;
   try {
-    originalContent = await fs.readFile(absoluteFilePath, {
-      encoding
-    });
+    const bytes = await fs.readFileBytes(absoluteFilePath);
+    originalContent = bytes.toString(encoding);
+    if (losesBytes(bytes, originalContent, encoding)) {
+      return {
+        data: {
+          stdout: '',
+          stderr: `${NOT_UTF8_MESSAGE}\nExit code 1`,
+          interrupted: false
+        }
+      };
+    }
   } catch (e) {
     if (isENOENT(e)) {
       return {

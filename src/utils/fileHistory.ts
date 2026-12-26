@@ -5,12 +5,14 @@ import {
   chmod,
   copyFile,
   link,
+  lstat,
   mkdir,
   readFile,
+  realpath,
   stat,
   unlink,
 } from 'fs/promises'
-import { dirname, isAbsolute, join, relative } from 'path'
+import { dirname, isAbsolute, join, relative, sep } from 'path'
 import {
   getIsNonInteractiveSession,
   getOriginalCwd,
@@ -379,7 +381,15 @@ export async function fileHistoryRewind(
     logForDebugging(
       `FileHistory: [Rewind] Rewinding to snapshot for ${messageId}`,
     )
-    const filesChanged = await applySnapshot(captured, targetSnapshot)
+    const { filesChanged, notRestored } = await applySnapshot(
+      captured,
+      targetSnapshot,
+    )
+    if (notRestored.length > 0) {
+      throw new Error(
+        `Some files could not be restored: ${notRestored.join(', ')}`,
+      )
+    }
 
     logForDebugging(`FileHistory: [Rewind] Finished rewinding to ${messageId}`)
     logEvent('tengu_file_history_rewind_success', {
@@ -532,16 +542,17 @@ export async function fileHistoryHasAnyChanges(
 
 /**
  * Applies the given file snapshot state to the tracked files (writes/deletes
- * on disk), returning the list of changed file paths. Async IO only.
+ * on disk), returning what changed and what couldn't be. Async IO only.
  */
 async function applySnapshot(
   state: FileHistoryState,
   targetSnapshot: FileHistorySnapshot,
-): Promise<string[]> {
+): Promise<{ filesChanged: string[]; notRestored: string[] }> {
   const filesChanged: string[] = []
+  const notRestored: string[] = []
   for (const trackingPath of state.trackedFiles) {
+    const filePath = maybeExpandFilePath(trackingPath)
     try {
-      const filePath = maybeExpandFilePath(trackingPath)
       const targetBackup = targetSnapshot.trackedFileBackups[trackingPath]
 
       const backupFileName: BackupFileName | undefined = targetBackup
@@ -553,9 +564,18 @@ async function applySnapshot(
         logError(
           new Error('FileHistory: Error finding the backup file to apply'),
         )
+        notRestored.push(filePath)
         logEvent('tengu_file_history_rewind_restore_file_failed', {
           dryRun: false,
         })
+        continue
+      }
+
+      if (await leadsOutOfProject(filePath)) {
+        logForDebugging(`FileHistory: [Rewind] Skipped a link: ${filePath}`)
+        if (backupFileName !== null || (await pathExists(filePath))) {
+          notRestored.push(filePath)
+        }
         continue
       }
 
@@ -573,6 +593,7 @@ async function applySnapshot(
       }
 
       // File should exist at a specific version. Restore only if it differs.
+      await stat(resolveBackupPath(backupFileName)) // throws if it's gone
       if (await checkOriginFileChanged(filePath, backupFileName)) {
         await restoreBackup(filePath, backupFileName)
         logForDebugging(
@@ -585,9 +606,33 @@ async function applySnapshot(
       logEvent('tengu_file_history_rewind_restore_file_failed', {
         dryRun: false,
       })
+      notRestored.push(filePath)
     }
   }
-  return filesChanged
+  return { filesChanged, notRestored }
+}
+
+/**
+ * SECURITY: a folder in the project may have become a link since the file was
+ * saved. Rewinding must not change files somewhere else through it.
+ */
+async function leadsOutOfProject(filePath: string): Promise<boolean> {
+  const project = getOriginalCwd()
+  const isInside = (path: string, dir: string) => {
+    const rel = relative(dir, path)
+    return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)
+  }
+  if (!isInside(filePath, project)) return false
+  for (let path = filePath; path !== dirname(path); path = dirname(path)) {
+    try {
+      return !isInside(await realpath(path), await realpath(project))
+    } catch (e) {
+      // Not there yet, unless it's a link to something missing
+      if (!isENOENT(e)) throw e
+      if (await lstat(path).then(() => true, () => false)) return true
+    }
+  }
+  return false
 }
 
 /**

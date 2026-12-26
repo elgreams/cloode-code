@@ -12,6 +12,7 @@ import {
   getSettingsForSource,
   updateSettingsForSource,
 } from '../settings/settings.js'
+import { resetSettingsCache } from '../settings/settingsCache.js'
 import type { SettingsJson } from '../settings/types.js'
 import type {
   PermissionBehavior,
@@ -169,6 +170,7 @@ export function deletePermissionRuleFromSettings(
   }
 
   const ruleString = permissionRuleValueToString(rule.ruleValue)
+  resetSettingsCache() // the file may have been edited by hand
   const settingsData = getSettingsForSource(rule.source)
 
   // If there's no settings data or permissions, nothing to do
@@ -191,18 +193,14 @@ export function deletePermissionRuleFromSettings(
   }
 
   try {
-    // Keep a copy of the original permissions data to preserve unrecognized keys
-    const updatedSettingsData = {
-      ...settingsData,
+    // This is merged into the file, so everything else in it stays
+    const { error } = updateSettingsForSource(rule.source, {
       permissions: {
-        ...settingsData.permissions,
         [rule.ruleBehavior]: behaviorArray.filter(
           raw => normalizeEntry(raw) !== ruleString,
         ),
       },
-    }
-
-    const { error } = updateSettingsForSource(rule.source, updatedSettingsData)
+    })
     if (error) {
       // Error already logged inside updateSettingsForSource
       return false
@@ -247,6 +245,7 @@ export function addPermissionRulesToSettings(
   }
 
   const ruleStrings = ruleValues.map(permissionRuleValueToString)
+  resetSettingsCache() // the file may have been edited by hand
   // First try the normal settings loader which validates the schema
   // If validation fails, fall back to lenient loading to preserve existing rules
   // even if some fields (like hooks) have validation errors
@@ -274,15 +273,10 @@ export function addPermissionRulesToSettings(
       return true
     }
 
-    // Keep a copy of the original settings data to preserve unrecognized keys
-    const updatedSettingsData = {
-      ...settingsData,
-      permissions: {
-        ...existingPermissions,
-        [ruleBehavior]: [...existingRules, ...newRules],
-      },
-    }
-    const result = updateSettingsForSource(source, updatedSettingsData)
+    // This is merged into the file, so everything else in it stays
+    const result = updateSettingsForSource(source, {
+      permissions: { [ruleBehavior]: [...existingRules, ...newRules] },
+    })
 
     if (result.error) {
       throw result.error
