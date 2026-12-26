@@ -16,6 +16,7 @@ import {
   trustsWholeFolder,
   type ProjectItem,
 } from '../../utils/projectApprovals.js'
+import { isUntrustedScriptRun } from '../../utils/projectTrust.js'
 import { revealHiddenCharacters } from '../../utils/revealHiddenCharacters.js'
 import { isSettingSourceEnabled } from '../../utils/settings/constants.js'
 import {
@@ -424,6 +425,7 @@ export function getProjectMcpServerStatus(
   // select that mode, so an active bypass session is the user's own choice.
   if (
     getSessionBypassPermissionsMode() &&
+    !isUntrustedScriptRun() &&
     hasSkipDangerousModePermissionPrompt() &&
     isSettingSourceEnabled('projectSettings')
   ) {

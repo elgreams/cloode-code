@@ -29,11 +29,13 @@ beforeAll(async () => {
   state.setOriginalCwd(repo)
   state.setCwdState(repo)
   state.setIsInteractive(false)
+  ;(await import('../utils/projectTrust.js')).trustFolderForThisRun()
   resetCache = (await import('../utils/settings/settingsCache.js')).resetSettingsCache
 })
 beforeEach(() => { user({}); project({}); project({}, 'settings.local.json') })
 afterAll(async () => {
   restore()
+  ;(await import('../utils/projectTrust.js')).trustFolderForThisRun(false)
   if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = savedConfigDir
   resetCache()

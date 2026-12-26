@@ -9,6 +9,7 @@ import {
 } from '../settings/constants.js'
 import {
   getSettingsFilePathForSource,
+  getSettingsForEditing,
   getSettingsForSource,
   updateSettingsForSource,
 } from '../settings/settings.js'
@@ -171,7 +172,7 @@ export function deletePermissionRuleFromSettings(
 
   const ruleString = permissionRuleValueToString(rule.ruleValue)
   resetSettingsCache() // the file may have been edited by hand
-  const settingsData = getSettingsForSource(rule.source)
+  const settingsData = getSettingsForEditing(rule.source)
 
   // If there's no settings data or permissions, nothing to do
   if (!settingsData || !settingsData.permissions) {
@@ -250,7 +251,7 @@ export function addPermissionRulesToSettings(
   // If validation fails, fall back to lenient loading to preserve existing rules
   // even if some fields (like hooks) have validation errors
   const settingsData =
-    getSettingsForSource(source) ||
+    getSettingsForEditing(source) ||
     getSettingsForSourceLenient_FOR_EDITING_ONLY_NOT_FOR_READING(source) ||
     getEmptyPermissionSettingsJson()
 

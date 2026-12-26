@@ -45,7 +45,7 @@ import { gitExe } from '../git.js'
 import { logError } from '../log.js'
 import {
   getInitialSettings,
-  getSettingsForSource,
+  getSettingsForEditing,
   updateSettingsForSource,
 } from '../settings/settings.js'
 import type { SettingsJson } from '../settings/types.js'
@@ -205,7 +205,7 @@ export function getMarketplaceDeclaringSource(
   > = ['localSettings', 'projectSettings', 'userSettings']
 
   for (const source of editableSources) {
-    const settings = getSettingsForSource(source)
+    const settings = getSettingsForEditing(source)
     if (settings?.extraKnownMarketplaces?.[name]) {
       return source
     }
@@ -229,7 +229,7 @@ export function saveMarketplaceToSettings(
     | 'projectSettings'
     | 'localSettings' = 'userSettings',
 ): void {
-  const existing = getSettingsForSource(settingSource) ?? {}
+  const existing = getSettingsForEditing(settingSource) ?? {}
   const current = { ...existing.extraKnownMarketplaces }
   current[name] = entry
   const { error } = updateSettingsForSource(settingSource, {
@@ -1985,7 +1985,7 @@ export async function removeMarketplaceSource(name: string): Promise<void> {
   > = ['userSettings', 'projectSettings', 'localSettings']
 
   for (const source of editableSources) {
-    const settings = getSettingsForSource(source)
+    const settings = getSettingsForEditing(source)
     if (!settings) continue
 
     let needsUpdate = false
@@ -2638,7 +2638,7 @@ export async function setMarketplaceAutoUpdate(
   const declaringSource = getMarketplaceDeclaringSource(name)
   if (declaringSource) {
     const declared =
-      getSettingsForSource(declaringSource)?.extraKnownMarketplaces?.[name]
+      getSettingsForEditing(declaringSource)?.extraKnownMarketplaces?.[name]
     if (declared) {
       saveMarketplaceToSettings(
         name,

@@ -21,6 +21,7 @@ import { addFileGlobRuleToGitignore } from '../git/gitignore.js'
 import { safeParseJSON } from '../json.js'
 import { logError } from '../log.js'
 import { getPlatform } from '../platform.js'
+import { isUntrustedScriptRun, untrustedProjectSettings } from '../projectTrust.js'
 import { clone, jsonStringify } from '../slowOperations.js'
 import { profileCheckpoint } from '../startupProfiler.js'
 import {
@@ -362,6 +363,28 @@ export function getSettingsForSource(
 function getSettingsForSourceUncached(
   source: SettingSource,
 ): SettingsJson | null {
+  return withProjectTrust(source, getSettingsForEditing(source))
+}
+
+/** SECURITY: every read of a project's settings has to go through this. */
+function withProjectTrust(
+  source: SettingSource,
+  settings: SettingsJson | null,
+): SettingsJson | null {
+  return settings &&
+    (source === 'projectSettings' || source === 'localSettings') &&
+    isUntrustedScriptRun()
+    ? untrustedProjectSettings(settings)
+    : settings
+}
+
+/**
+ * The file as it is, including what an untrusted project's settings may not do.
+ * Only for changing the file or telling the user about it.
+ */
+export function getSettingsForEditing(
+  source: SettingSource,
+): SettingsJson | null {
   // For policySettings: first source wins (remote > HKLM/plist > file > HKCU)
   if (source === 'policySettings') {
     const remoteSettings = getRemoteManagedSettingsSyncFromCache()
@@ -486,7 +509,7 @@ export function updateSettingsForSource(
     // A file with invalid values is read again below, so they aren't lost.
     let existingSettings = parseSettingsFile(filePath).partial
       ? null
-      : getSettingsForSourceUncached(source)
+      : getSettingsForEditing(source)
 
     // If validation failed, check if file exists with a JSON syntax error
     if (!existingSettings) {
@@ -795,7 +818,8 @@ function loadSettingsFromDisk(): SettingsWithErrors {
         if (!seenFiles.has(resolvedPath)) {
           seenFiles.add(resolvedPath)
 
-          const { settings, errors } = parseSettingsFile(filePath)
+          const { settings: fileSettings, errors } = parseSettingsFile(filePath)
+          const settings = withProjectTrust(source, fileSettings)
 
           // Add unique errors (deduplication)
           for (const error of errors) {

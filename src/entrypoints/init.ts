@@ -37,6 +37,7 @@ import {
   isScratchpadEnabled,
 } from '../utils/permissions/filesystem.js'
 import { configureGlobalAgents } from '../utils/proxy.js'
+import { resetSettingsCache } from '../utils/settings/settingsCache.js'
 import { setShellIfWindows } from '../utils/windowsPaths.js'
 
 export const init = memoize(async (): Promise<void> => {
@@ -48,6 +49,8 @@ export const init = memoize(async (): Promise<void> => {
   try {
     const configsStart = Date.now()
     enableConfigs()
+    // Before this, a -p run couldn't tell whether its folder is trusted
+    resetSettingsCache()
     logForDiagnosticsNoPII('info', 'init_configs_enabled', {
       duration_ms: Date.now() - configsStart,
     })

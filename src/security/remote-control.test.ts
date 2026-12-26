@@ -64,13 +64,16 @@ test('entering plan mode does not turn bypass mode back on', async () => {
 test('Remote Control sessions do not approve project items by themselves', async () => {
   const state = await import('../bootstrap/state.js')
   const { trustsWholeFolder } = await import('../utils/projectApprovals.js')
+  const { trustFolderForThisRun } = await import('../utils/projectTrust.js')
   const [interactive, source] = [state.getIsInteractive(), state.getSessionSource()]
   try {
     state.setIsInteractive(false)
+    trustFolderForThisRun()
     expect(trustsWholeFolder()).toBe(true)
     state.setSessionSource('remote-control')
     expect(trustsWholeFolder()).toBe(false)
   } finally {
+    trustFolderForThisRun(false)
     state.setIsInteractive(interactive)
     state.setSessionSource(source as string)
   }

@@ -5,6 +5,7 @@ import { logError } from '../log.js'
 import type { SettingSource } from '../settings/constants.js'
 import {
   getInitialSettings,
+  getSettingsForEditing,
   getSettingsForSource,
   updateSettingsForSource,
 } from '../settings/settings.js'
@@ -279,7 +280,7 @@ export async function installSelectedPlugins(
 
   // Get the correct settings source for this scope
   const settingSource = scopeToSettingSource(scope)
-  const settings = getSettingsForSource(settingSource)
+  const settings = getSettingsForEditing(settingSource)
   const updatedEnabledPlugins = { ...settings?.enabledPlugins }
   const installed: string[] = []
   const failed: Array<{ name: string; error: string }> = []

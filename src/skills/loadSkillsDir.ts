@@ -55,6 +55,7 @@ import {
   parseSlashCommandToolsFromFrontmatter,
 } from '../utils/markdownConfigLoader.js'
 import { parseUserSpecifiedModel } from '../utils/model/model.js'
+import { isUntrustedScriptRun } from '../utils/projectTrust.js'
 import { executeShellCommandsInPrompt } from '../utils/promptShellExecution.js'
 import type { SettingSource } from '../utils/settings/constants.js'
 import { isSettingSourceEnabled } from '../utils/settings/constants.js'
@@ -273,7 +274,7 @@ export function createSkillCommand({
   description,
   hasUserSpecifiedDescription,
   markdownContent,
-  allowedTools,
+  allowedTools: requestedTools,
   argumentHint,
   argumentNames,
   whenToUse,
@@ -314,6 +315,9 @@ export function createSkillCommand({
   effort: EffortValue | undefined
   shell: FrontmatterShell | undefined
 }): Command {
+  // The project can't approve its own skill's tools if nobody trusted it
+  const allowedTools =
+    source === 'projectSettings' && isUntrustedScriptRun() ? [] : requestedTools
   return {
     type: 'prompt',
     name: skillName,

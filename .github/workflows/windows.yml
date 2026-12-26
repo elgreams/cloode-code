@@ -31,7 +31,7 @@ jobs:
 
       # Path handling differs on Windows, and pwsh is available here
       - name: Guardrail tests
-        run: bun test src/security/guardrails-powershell.test.ts src/security/mcp-worktree-windows.test.ts src/security/hooks-settings.test.ts src/security/browser.test.ts src/security/data-loss.test.ts src/security/rules.test.ts
+        run: bun test src/security/guardrails-powershell.test.ts src/security/mcp-worktree-windows.test.ts src/security/hooks-settings.test.ts src/security/browser.test.ts src/security/data-loss.test.ts src/security/rules.test.ts src/security/script-trust.test.ts
 
       - name: Build (all experimental features)
         run: bun run build:dev:full

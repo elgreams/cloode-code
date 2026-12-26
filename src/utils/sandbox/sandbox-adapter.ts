@@ -42,6 +42,7 @@ import {
   getSettings_DEPRECATED,
   getTrustedSettings,
   getSettingsFilePathForSource,
+  getSettingsForEditing,
   getSettingsForSource,
   getSettingsRootPathForSource,
   updateSettingsForSource,
@@ -723,7 +724,7 @@ async function setSandboxSettings(options: {
   autoAllowBashIfSandboxed?: boolean
   allowUnsandboxedCommands?: boolean
 }): Promise<void> {
-  const existingSettings = getSettingsForSource('localSettings')
+  const existingSettings = getSettingsForEditing('localSettings')
 
   // Note: Memoized caches auto-invalidate when settings change because they use
   // the settings object as the cache key (new settings object = cache miss)
@@ -884,7 +885,7 @@ export function addToExcludedCommands(
     rules: Array<{ toolName: string; ruleContent?: string }>
   }>,
 ): string {
-  const existingSettings = getSettingsForSource('localSettings')
+  const existingSettings = getSettingsForEditing('localSettings')
   const existingExcludedCommands =
     existingSettings?.sandbox?.excludedCommands || []
 

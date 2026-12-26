@@ -69,6 +69,7 @@ import type {
   PluginScope,
 } from '../../utils/plugins/schemas.js'
 import {
+  getSettingsForEditing,
   getSettingsForSource,
   updateSettingsForSource,
 } from '../../utils/settings/settings.js'
@@ -133,7 +134,7 @@ export function getProjectPathForScope(scope: PluginScope): string | undefined {
  */
 export function isPluginEnabledAtProjectScope(pluginId: string): boolean {
   return (
-    getSettingsForSource('projectSettings')?.enabledPlugins?.[pluginId] === true
+    getSettingsForEditing('projectSettings')?.enabledPlugins?.[pluginId] === true
   )
 }
 
@@ -192,7 +193,7 @@ function findPluginInSettings(plugin: string): {
   const searchOrder: InstallableScope[] = ['local', 'project', 'user']
 
   for (const scope of searchOrder) {
-    const enabledPlugins = getSettingsForSource(
+    const enabledPlugins = getSettingsForEditing(
       scopeToSettingSource(scope),
     )?.enabledPlugins
     if (!enabledPlugins) continue
@@ -445,7 +446,7 @@ export async function uninstallPluginOp(
   const foundPlugin = findPluginByIdentifier(plugin, allPlugins)
 
   const settingSource = scopeToSettingSource(scope)
-  const settings = getSettingsForSource(settingSource)
+  const settings = getSettingsForEditing(settingSource)
 
   let pluginId: string
   let pluginName: string
@@ -665,7 +666,7 @@ export async function setPluginEnabledOp(
 
   const settingSource = scopeToSettingSource(resolvedScope)
   const scopeSettingsValue =
-    getSettingsForSource(settingSource)?.enabledPlugins?.[pluginId]
+    getSettingsForEditing(settingSource)?.enabledPlugins?.[pluginId]
 
   // ── Cross-scope hint: explicit scope given but plugin is elsewhere ──
   // If the plugin is absent from the requested scope but present at a
@@ -732,7 +733,7 @@ export async function setPluginEnabledOp(
   // ── ACTION: write settings ──
   const { error } = updateSettingsForSource(settingSource, {
     enabledPlugins: {
-      ...getSettingsForSource(settingSource)?.enabledPlugins,
+      ...getSettingsForEditing(settingSource)?.enabledPlugins,
       [pluginId]: enabled,
     },
   })

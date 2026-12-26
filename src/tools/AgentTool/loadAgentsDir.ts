@@ -51,6 +51,7 @@ import {
   checkAgentMemorySnapshot,
   initializeFromSnapshot,
 } from './agentMemorySnapshot.js'
+import { isUntrustedScriptRun } from '../../utils/projectTrust.js'
 import { getBuiltInAgents } from './builtInAgents.js'
 
 // Type for MCP server specification in agent definitions
@@ -640,7 +641,7 @@ export function parseAgentFromMarkdown(
       (PERMISSION_MODES as readonly string[]).includes(permissionModeRaw) &&
       // Agent files in a repo must not be able to turn off permission prompts.
       !(
-        permissionModeRaw === 'bypassPermissions' &&
+        (permissionModeRaw === 'bypassPermissions' || isUntrustedScriptRun()) &&
         (source === 'projectSettings' || source === 'localSettings')
       )
 
