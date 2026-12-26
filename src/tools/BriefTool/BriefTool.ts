@@ -3,11 +3,15 @@ import { z } from 'zod/v4'
 import { getKairosActive, getUserMsgOptIn } from '../../bootstrap/state.js'
 import { getFeatureValue_CACHED_WITH_REFRESH } from '../../services/analytics/growthbook.js'
 import { logEvent } from '../../services/analytics/index.js'
-import type { ValidationResult } from '../../Tool.js'
+import type { Tool, ValidationResult } from '../../Tool.js'
 import { buildTool, type ToolDef } from '../../Tool.js'
 import { isEnvTruthy } from '../../utils/envUtils.js'
 import { lazySchema } from '../../utils/lazySchema.js'
+import { expandPath } from '../../utils/path.js'
+import { checkReadPermissionForTool } from '../../utils/permissions/filesystem.js'
+import type { PermissionDecision } from '../../utils/permissions/PermissionResult.js'
 import { plural } from '../../utils/stringUtils.js'
+import { FileReadTool } from '../FileReadTool/FileReadTool.js'
 import { resolveAttachments, validateAttachmentPaths } from './attachments.js'
 import {
   BRIEF_TOOL_NAME,
@@ -165,6 +169,24 @@ export const BriefTool = buildTool({
       return { result: true }
     }
     return validateAttachmentPaths(attachments)
+  },
+  // Attachments can be uploaded, so they need the same permission as reading
+  async checkPermissions(input, context): Promise<PermissionDecision> {
+    const { toolPermissionContext } = context.getAppState()
+    const decisions = (input.attachments ?? []).map(path =>
+      checkReadPermissionForTool(
+        { ...FileReadTool, getPath: () => expandPath(path) } as Tool,
+        { file_path: path },
+        toolPermissionContext,
+      ),
+    )
+    return (
+      decisions.find(d => d.behavior === 'deny') ??
+      decisions.find(d => d.behavior === 'ask') ?? {
+        behavior: 'allow',
+        updatedInput: input,
+      }
+    )
   },
   async description() {
     return DESCRIPTION

@@ -14,7 +14,10 @@ import type {
 import { logForDebugging } from '../../utils/debug.js'
 import { errorMessage } from '../../utils/errors.js'
 import { logError } from '../../utils/log.js'
+import { withTimeout } from '../../utils/sleep.js'
 import { subprocessEnv } from '../../utils/subprocessEnv.js'
+
+const LSP_REQUEST_TIMEOUT_MS = 60_000
 /**
  * LSP client interface.
  */
@@ -301,7 +304,11 @@ export function createLSPClient(
       }
 
       try {
-        return await connection.sendRequest(method, params)
+        return await withTimeout(
+          connection.sendRequest(method, params),
+          LSP_REQUEST_TIMEOUT_MS,
+          `${method} took too long`,
+        )
       } catch (error) {
         const err = error as Error
         logError(

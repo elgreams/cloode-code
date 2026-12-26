@@ -38,6 +38,7 @@ export function getTeammateCommand(): string {
 export function buildInheritedCliFlags(options?: {
   planModeRequired?: boolean
   permissionMode?: PermissionMode
+  disallowedTools?: readonly string[]
 }): string {
   const flags: string[] = []
   const { planModeRequired, permissionMode } = options || {}
@@ -53,6 +54,14 @@ export function buildInheritedCliFlags(options?: {
     flags.push('--dangerously-skip-permissions')
   } else if (permissionMode === 'acceptEdits') {
     flags.push('--permission-mode acceptEdits')
+  } else if (permissionMode === 'auto') {
+    // The teammate's own startup (permissionSetup.ts) does the gate checks
+    flags.push('--permission-mode auto')
+  }
+
+  // Propagate --disallowedTools, which a teammate must not get around
+  if (options?.disallowedTools?.length) {
+    flags.push(`--disallowedTools ${quote([options.disallowedTools.join(',')])}`)
   }
 
   // Propagate --model if explicitly set via CLI

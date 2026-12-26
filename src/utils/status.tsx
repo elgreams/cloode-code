@@ -337,7 +337,7 @@ export function buildAPIProviderProperties(): Property[] {
   if (proxyUrl) {
     properties.push({
       label: 'Proxy',
-      value: proxyUrl
+      value: proxyUrl.replace(/\/\/[^/@]*@/, '//[REDACTED]@')
     });
   }
   const mtlsConfig = getMTLSConfig();

@@ -232,7 +232,10 @@ export function saveMarketplaceToSettings(
   const existing = getSettingsForSource(settingSource) ?? {}
   const current = { ...existing.extraKnownMarketplaces }
   current[name] = entry
-  updateSettingsForSource(settingSource, { extraKnownMarketplaces: current })
+  const { error } = updateSettingsForSource(settingSource, {
+    extraKnownMarketplaces: current,
+  })
+  if (error) throw error
   if (settingSource !== 'userSettings') {
     approveProjectItems([marketplaceItem(name, entry.source)])
   }
@@ -2300,7 +2303,8 @@ export async function getPluginById(pluginId: string): Promise<{
  *
  * @returns Promise that resolves when all refresh attempts complete
  */
-export async function refreshAllMarketplaces(): Promise<void> {
+export async function refreshAllMarketplaces(): Promise<{ failed: string[] }> {
+  const failed: string[] = []
   const config = await loadKnownMarketplacesConfig()
 
   for (const [name, entry] of Object.entries(config)) {
@@ -2345,6 +2349,7 @@ export async function refreshAllMarketplaces(): Promise<void> {
       config[name]!.lastUpdated = new Date().toISOString()
       config[name]!.installLocation = cachePath
     } catch (error) {
+      failed.push(`${name} (${errorMessage(error)})`)
       logForDebugging(
         `Failed to refresh marketplace ${name}: ${errorMessage(error)}`,
         {
@@ -2355,6 +2360,7 @@ export async function refreshAllMarketplaces(): Promise<void> {
   }
 
   await saveKnownMarketplacesConfig(config)
+  return { failed }
 }
 
 /**

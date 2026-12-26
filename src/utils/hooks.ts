@@ -1186,10 +1186,12 @@ if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }`
   // This prevents a race condition where 'close' fires before all 'data' events are processed
   const stdoutEndPromise = new Promise<void>(resolve => {
     child.stdout.on('end', () => resolve())
+    child.stdout.on('close', () => resolve())
   })
 
   const stderrEndPromise = new Promise<void>(resolve => {
     child.stderr.on('end', () => resolve())
+    child.stderr.on('close', () => resolve())
   })
 
   // Write to stdin, making sure to handle EPIPE errors that can happen when
@@ -1237,6 +1239,14 @@ if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }`
   }>(resolve => {
     let exitCode: number | null = null
 
+    // A program the hook left running can hold the output open for as long as
+    // it runs, so don't wait for that
+    child.on('exit', () => {
+      setTimeout(() => {
+        child.stdout.destroy()
+        child.stderr.destroy()
+      }, 1000).unref()
+    })
     child.on('close', code => {
       exitCode = code ?? 1
 

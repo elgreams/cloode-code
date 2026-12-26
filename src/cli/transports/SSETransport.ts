@@ -363,6 +363,7 @@ export class SSETransport implements Transport {
                   { level: 'warn' },
                 )
                 logForDiagnosticsNoPII('warn', 'cli_sse_duplicate_sequence')
+                continue
               } else {
                 this.seenSequenceNums.add(seqNum)
                 // Prevent unbounded growth: once we have many entries, prune

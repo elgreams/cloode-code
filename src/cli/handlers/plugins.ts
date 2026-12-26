@@ -58,6 +58,40 @@ import {
 import { jsonStringify } from '../../utils/slowOperations.js'
 import { plural } from '../../utils/stringUtils.js'
 import { cliError, cliOk } from '../exit.js'
+import { displayArgs, displayEnv, displayHeader, displayUrl } from './mcp.js'
+
+/** Plugin servers have the user's options, such as API keys, filled in. */
+export function withoutSecrets(
+  servers: Record<string, unknown>,
+): Record<string, unknown> {
+  const mapValues = (
+    values: Record<string, string>,
+    show: (key: string, value: string) => string,
+  ) =>
+    Object.fromEntries(Object.entries(values).map(([k, v]) => [k, show(k, v)]))
+  return Object.fromEntries(
+    Object.entries(servers).map(([name, server]) => {
+      const { args, env, headers, url, ...rest } = server as {
+        args?: string[]
+        env?: Record<string, string>
+        headers?: Record<string, string>
+        url?: string
+      }
+      return [
+        name,
+        {
+          ...rest,
+          ...(args && { args: args.map((_, i) => displayArgs(args, i)) }),
+          ...(env && { env: mapValues(env, displayEnv) }),
+          ...(headers && {
+            headers: mapValues(headers, (_, v) => displayHeader(v)),
+          }),
+          ...(url && { url: displayUrl(url) }),
+        },
+      ]
+    }),
+  )
+}
 
 // Re-export for main.tsx to reference in option definitions
 export { VALID_INSTALLABLE_SCOPES, VALID_UPDATE_SCOPES }
@@ -233,7 +267,7 @@ export async function pluginListHandler(options: {
             loadedPlugin.mcpServers ||
             (await loadPluginMcpServers(loadedPlugin))
           if (servers && Object.keys(servers).length > 0) {
-            mcpServers = servers
+            mcpServers = withoutSecrets(servers)
           }
         }
 
@@ -274,7 +308,9 @@ export async function pluginListHandler(options: {
         enabled: p.enabled !== false,
         installPath: p.path,
         mcpServers:
-          servers && Object.keys(servers).length > 0 ? servers : undefined,
+          servers && Object.keys(servers).length > 0
+            ? withoutSecrets(servers)
+            : undefined,
         errors: pErrors.length > 0 ? pErrors : undefined,
       })
     }
@@ -647,8 +683,11 @@ export async function marketplaceUpdateHandler(
       // biome-ignore lint/suspicious/noConsole:: intentional console output
       console.log(`Updating ${marketplaceNames.length} marketplace(s)...`)
 
-      await refreshAllMarketplaces()
+      const { failed } = await refreshAllMarketplaces()
       clearAllCaches()
+      if (failed.length > 0) {
+        cliError(`${figures.cross} Could not update: ${failed.join(', ')}`)
+      }
 
       logEvent('tengu_marketplace_updated_all', {
         count:

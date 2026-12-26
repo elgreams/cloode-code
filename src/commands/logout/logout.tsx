@@ -47,6 +47,21 @@ export async function performLogout({
   });
 }
 
+/** Removes the signed-in account from the saved ones, which keep login tokens. */
+export function forgetSavedAccount(): void {
+  saveGlobalConfig(current => {
+    const uuid = current.oauthAccount?.accountUuid;
+    const {
+      activeAnthropicAccountId: _active,
+      ...rest
+    } = current;
+    return {
+      ...rest,
+      savedAnthropicAccounts: current.savedAnthropicAccounts?.filter(a => !uuid || a.account?.accountUuid !== uuid)
+    };
+  });
+}
+
 // clearing anything memoized that must be invalidated when user/session/auth changes
 export async function clearAuthRelatedCaches(): Promise<void> {
   // Clear the OAuth token cache

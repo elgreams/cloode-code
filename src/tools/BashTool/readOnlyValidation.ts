@@ -428,7 +428,7 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
       // Check for BSD-style 'e' in letter-only tokens (not -e which is UNIX-style)
       // A BSD-style option is a token of only letters (no leading dash) containing 'e'
       return args.some(
-        a => !a.startsWith('-') && /^[a-zA-Z]*e[a-zA-Z]*$/.test(a),
+        a => !a.startsWith('-') && /^[a-zA-Z]*e[a-zA-Z]*$/i.test(a),
       )
     },
   },
@@ -759,8 +759,6 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
       '--scheme': 'string',
       '--authority': 'string',
       // Input options (read from file, not write)
-      '--fromfile': 'none',
-      '--fromtabfile': 'none',
       '--fflinks': 'none',
       // Help and version
       '--help': 'none',
@@ -901,6 +899,9 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
     // --dribble - records keystrokes to file
     // --init-file - loads custom config (potential code execution)
     // --restore - replays keystrokes from file
+    // A path opens that file, whatever is in it
+    additionalCommandIsDangerousCallback: (_command, args) =>
+      args.some(a => /[/\\.~]/.test(a)),
   },
 
   lsof: {

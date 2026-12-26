@@ -3,6 +3,7 @@
 import {
   clearAuthRelatedCaches,
   performLogout,
+  forgetSavedAccount,
 } from '../../commands/logout/logout.js'
 import {
   type AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
@@ -88,6 +89,11 @@ export async function installOAuthTokens(tokens: OAuthTokens): Promise<void> {
   }
 
   const storageResult = saveOAuthTokensIfNeeded(tokens)
+  if (!storageResult.success) {
+    throw new Error(
+      "You signed in, but your login couldn't be saved. Check that your computer's keychain is unlocked and the disk isn't full, then try again.",
+    )
+  }
   clearOAuthTokenCache()
 
   // If the user just re-logged into an account they'd previously saved, refresh
@@ -370,6 +376,8 @@ export async function authStatus(opts: {
 
 export async function authLogout(): Promise<void> {
   try {
+    // Before performLogout, which clears which account this is
+    forgetSavedAccount()
     await performLogout({ clearOnboarding: false })
   } catch {
     process.stderr.write('Failed to log out.\n')

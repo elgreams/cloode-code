@@ -185,26 +185,26 @@ export async function validateGitState(): Promise<void> {
  * @param branch The branch to fetch. If not specified, fetches all branches.
  */
 async function fetchFromOrigin(branch?: string): Promise<void> {
-  const fetchArgs = branch ? ['fetch', 'origin', `${branch}:${branch}`] : ['fetch', 'origin'];
+  // SECURITY: the name comes from the server, and git would read it as an option
+  if (branch?.startsWith('-')) {
+    throw new Error(`Invalid branch name: ${branch}`);
+  }
   const {
-    code: fetchCode,
-    stderr: fetchStderr
-  } = await execFileNoThrow(gitExe(), fetchArgs);
-  if (fetchCode !== 0) {
-    // If fetching a specific branch fails, it might not exist locally yet
-    // Try fetching just the ref without mapping to local branch
-    if (branch && fetchStderr.includes('refspec')) {
-      logForDebugging(`Specific branch fetch failed, trying to fetch ref: ${branch}`);
-      const {
-        code: refFetchCode,
-        stderr: refFetchStderr
-      } = await execFileNoThrow(gitExe(), ['fetch', 'origin', branch]);
-      if (refFetchCode !== 0) {
-        logError(new Error(`Failed to fetch from remote origin: ${refFetchStderr}`));
-      }
-    } else {
-      logError(new Error(`Failed to fetch from remote origin: ${fetchStderr}`));
-    }
+    code,
+    stderr
+  } = await execFileNoThrow(gitExe(), ['fetch', 'origin', ...(branch ? [`+refs/heads/${branch}:refs/remotes/origin/${branch}`] : [])]);
+  if (code !== 0) {
+    throw new Error(`Couldn't get the latest version of ${branch ?? 'the repository'} from origin: ${stderr.trim()}`);
+  }
+}
+
+/** Moves a local branch that is behind origin up to it, without losing work. */
+async function catchUpWithOrigin(branch: string): Promise<void> {
+  const {
+    code
+  } = await execFileNoThrow(gitExe(), ['merge', '--ff-only', `refs/remotes/origin/${branch}`]);
+  if (code !== 0) {
+    throw new Error(`Your local ${branch} has changes that origin doesn't, so it wasn't updated. The session continues on your local version.`);
   }
 }
 
@@ -323,6 +323,7 @@ export async function checkOutTeleportedSessionBranch(branch?: string): Promise<
       logForDebugging(`Switching to branch '${branch}'...`);
       await fetchFromOrigin(branch);
       await checkoutBranch(branch);
+      await catchUpWithOrigin(branch);
       const newBranch = await getCurrentBranch();
       logForDebugging(`Branch after checkout: '${newBranch}'`);
     } else {
@@ -941,7 +942,7 @@ export async function teleportToRemote(options: {
     // point awaiting GrowthBook when there's nothing to bundle.
     const gitRoot = findGitRoot(getCwd());
     const forceBundle = !options.skipBundle && isEnvTruthy(process.env.CCR_FORCE_BUNDLE);
-    const bundleSeedGateOn = !options.skipBundle && gitRoot !== null && (isEnvTruthy(process.env.CCR_ENABLE_BUNDLE) || (await checkGate_CACHED_OR_BLOCKING('tengu_ccr_bundle_seed_enabled')));
+    const bundleSeedGateOn = !options.skipBundle && gitRoot !== null && (forceBundle || isEnvTruthy(process.env.CCR_ENABLE_BUNDLE) || (await checkGate_CACHED_OR_BLOCKING('tengu_ccr_bundle_seed_enabled')));
     if (repoInfo && !forceBundle) {
       if (repoInfo.host === 'github.com') {
         ghViable = await checkGithubAppInstalled(repoInfo.owner, repoInfo.name, signal);

@@ -56,14 +56,15 @@ async function _bundleWithFallback(
 ): Promise<BundleCreateResult> {
   // --all picks up refs/seed/stash; HEAD needs it explicit.
   const extra = hasStash ? ['refs/seed/stash'] : []
-  const mkBundle = (base: string) =>
+  const mkBundle = (...base: string[]) =>
     execFileNoThrowWithCwd(
       gitExe(),
-      ['bundle', 'create', bundlePath, base, ...extra],
+      ['bundle', 'create', bundlePath, ...base, ...extra],
       { cwd: gitRoot, abortSignal: signal },
     )
 
-  const allResult = await mkBundle('--all')
+  // The user's own stashes can hold files they never meant to share
+  const allResult = await mkBundle('--exclude=refs/stash', '--all')
   if (allResult.code !== 0) {
     return {
       ok: false,

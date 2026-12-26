@@ -444,7 +444,7 @@ export const stashToCleanState = async (message?: string): Promise<boolean> => {
     if (untracked.length > 0) {
       const { code: addCode } = await execFileNoThrow(
         gitExe(),
-        ['add', ...untracked],
+        ['add', '--', ':/'], // all of them, from any folder
         { preserveOutputOnError: false },
       )
 

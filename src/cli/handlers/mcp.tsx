@@ -45,14 +45,23 @@ export function displayEnv(key: string, value: string): string {
 export function displayUrl(url: string): string {
   return url.replace(/(\/\/)[^/?#]*@/, '$1[REDACTED]@').replace(/([?&][^=&#]+=)([^&#]*)/g, (_all, name, value) => name + (onlyVariables(value) ? value : '[REDACTED]'));
 }
-export function displayArgs(args: string[]): string {
-  return args.map((arg, i) => {
+/** The arguments joined, or only the one at `index`. */
+export function displayArgs(args: string[], index?: number): string {
+  const show = (arg: string, i: number): string => {
     const inline = /^(-[^=]*)=([\s\S]*)$/.exec(arg);
     if (inline) return SECRET_NAME.test(inline[1]!) && !onlyVariables(inline[2]!) ? `${inline[1]}=[REDACTED]` : arg;
     const flag = args[i - 1];
+    // `-e GITHUB_TOKEN=...` and `--header "Authorization: Bearer ..."`
+    const pair = /^([\w-]+)(=|:\s*)([\s\S]+)$/.exec(arg);
+    if (pair && !pair[3]!.startsWith('//')) {
+      const [, name, separator, value] = pair;
+      const isSecret = /^(?:-H|--?headers?)$/i.test(flag ?? '') || SECRET_NAME.test(name!);
+      return isSecret && !onlyVariables(value!) ? `${name}${separator}[REDACTED]` : arg;
+    }
     if (flag?.startsWith('-') && !flag.includes('=') && !arg.startsWith('-') && SECRET_NAME.test(flag) && !onlyVariables(arg)) return '[REDACTED]';
     return arg.includes('://') ? displayUrl(arg) : arg;
-  }).join(' ');
+  };
+  return index === undefined ? args.map(show).join(' ') : show(args[index]!, index);
 }
 async function checkMcpServerHealth(name: string, server: ScopedMcpServerConfig): Promise<string> {
   // Connecting runs the server's command, so a repo's .mcp.json must be trusted
@@ -338,10 +347,8 @@ export async function mcpAddJsonHandler(name: string, json: string, options: {
     await addMcpConfig(name, parsedJson, scope);
     const transportType = parsedJson && typeof parsedJson === 'object' && 'type' in parsedJson ? String(parsedJson.type || 'stdio') : 'stdio';
     if (clientSecret && parsedJson && typeof parsedJson === 'object' && 'type' in parsedJson && (parsedJson.type === 'sse' || parsedJson.type === 'http') && 'url' in parsedJson && typeof parsedJson.url === 'string') {
-      saveMcpClientSecret(name, {
-        type: parsedJson.type,
-        url: parsedJson.url
-      }, clientSecret);
+      // The whole config, as headers are part of the key it's stored under
+      saveMcpClientSecret(name, parsedJson as Parameters<typeof saveMcpClientSecret>[1], clientSecret);
     }
     logEvent('tengu_mcp_add', {
       scope: scope as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,

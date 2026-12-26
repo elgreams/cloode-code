@@ -123,7 +123,7 @@ export class SerialBatchEventUploader<T> {
    * Used at turn boundaries and graceful shutdown.
    */
   flush(): Promise<void> {
-    if (this.pending.length === 0 && !this.draining) {
+    if (this.closed || (this.pending.length === 0 && !this.draining)) {
       return Promise.resolve()
     }
     void this.drain()
@@ -181,6 +181,7 @@ export class SerialBatchEventUploader<T> {
           // Re-queue the failed batch at the front. Use concat (single
           // allocation) instead of unshift(...batch) which shifts every
           // pending item batch.length times. Only hit on failure path.
+          if (this.closed) break
           this.pending = batch.concat(this.pending)
           const retryAfterMs =
             err instanceof RetryableError ? err.retryAfterMs : undefined

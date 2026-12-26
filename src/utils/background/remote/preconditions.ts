@@ -1,10 +1,14 @@
 import axios from 'axios'
 import { getOauthConfig } from 'src/constants/oauth.js'
-import { getOrganizationUUID } from 'src/services/oauth/client.js'
+import {
+  getOrganizationUUID,
+  isOAuthTokenExpired,
+} from 'src/services/oauth/client.js'
 import { getFeatureValue_CACHED_MAY_BE_STALE } from '../../../services/analytics/growthbook.js'
 import {
   checkAndRefreshOAuthTokenIfNeeded,
   getClaudeAIOAuthTokens,
+  getClaudeAIOAuthTokensAsync,
   isClaudeAISubscriber,
 } from '../../auth.js'
 import { getCwd } from '../../cwd.js'
@@ -24,7 +28,9 @@ export async function checkNeedsClaudeAiLogin(): Promise<boolean> {
   if (!isClaudeAISubscriber()) {
     return false
   }
-  return checkAndRefreshOAuthTokenIfNeeded()
+  await checkAndRefreshOAuthTokenIfNeeded()
+  const tokens = await getClaudeAIOAuthTokensAsync()
+  return !tokens || isOAuthTokenExpired(tokens.expiresAt)
 }
 
 /**

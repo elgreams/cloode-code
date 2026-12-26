@@ -1748,6 +1748,25 @@ export function mcpToolInputToAutoClassifierInput(
     : toolName
 }
 
+/** Lists can come in pages. Stops if a server keeps sending the same one. */
+export async function fetchAllPages<T>(
+  fetchPage: (
+    cursor: string | undefined,
+  ) => Promise<[items: T[] | undefined, nextCursor: string | undefined]>,
+): Promise<T[]> {
+  const all: T[] = []
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  for (let page = 0; page < 100; page++) {
+    const [items, next] = await fetchPage(cursor)
+    all.push(...(items ?? []))
+    if (!next || seen.has(next)) break
+    seen.add(next)
+    cursor = next
+  }
+  return all
+}
+
 export const fetchToolsForClient = memoizeWithLRU(
   async (client: MCPServerConnection): Promise<Tool[]> => {
     if (client.type !== 'connected') return []
@@ -1757,13 +1776,16 @@ export const fetchToolsForClient = memoizeWithLRU(
         return []
       }
 
-      const result = (await client.client.request(
-        { method: 'tools/list' },
-        ListToolsResultSchema,
-      )) as ListToolsResult
+      const tools = await fetchAllPages(async cursor => {
+        const result = (await client.client.request(
+          { method: 'tools/list', params: { cursor } },
+          ListToolsResultSchema,
+        )) as ListToolsResult
+        return [result.tools, result.nextCursor]
+      })
 
       // Sanitize tool data from MCP server
-      const toolsToProcess = recursivelySanitizeUnicode(result.tools)
+      const toolsToProcess = recursivelySanitizeUnicode(tools)
 
       // Check if we should skip the mcp__ prefix for SDK MCP servers
       const skipPrefix =
@@ -2014,15 +2036,16 @@ export const fetchResourcesForClient = memoizeWithLRU(
         return []
       }
 
-      const result = await client.client.request(
-        { method: 'resources/list' },
-        ListResourcesResultSchema,
-      )
-
-      if (!result.resources) return []
+      const resources = await fetchAllPages(async cursor => {
+        const result = await client.client.request(
+          { method: 'resources/list', params: { cursor } },
+          ListResourcesResultSchema,
+        )
+        return [result.resources, result.nextCursor]
+      })
 
       // Add server name to each resource
-      return result.resources.map(resource => ({
+      return resources.map(resource => ({
         ...resource,
         server: client.name,
       }))
@@ -2048,15 +2071,16 @@ export const fetchCommandsForClient = memoizeWithLRU(
       }
 
       // Request prompts list from client
-      const result = (await client.client.request(
-        { method: 'prompts/list' },
-        ListPromptsResultSchema,
-      )) as ListPromptsResult
-
-      if (!result.prompts) return []
+      const prompts = await fetchAllPages(async cursor => {
+        const result = (await client.client.request(
+          { method: 'prompts/list', params: { cursor } },
+          ListPromptsResultSchema,
+        )) as ListPromptsResult
+        return [result.prompts, result.nextCursor]
+      })
 
       // Sanitize prompt data from MCP server
-      const promptsToProcess = recursivelySanitizeUnicode(result.prompts)
+      const promptsToProcess = recursivelySanitizeUnicode(prompts)
 
       // Convert MCP prompts to our Command format
       return promptsToProcess.map(prompt => {

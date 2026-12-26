@@ -212,6 +212,9 @@ export type QueryParams = {
 // -- query loop state
 
 // Mutable state carried between loop iterations
+// A Stop hook that always blocks would otherwise never let the turn end
+const MAX_STOP_HOOK_BLOCKS = 8
+
 type State = {
   messages: Message[]
   toolUseContext: ToolUseContext
@@ -313,6 +316,7 @@ async function* queryLoop(
   // continue sites. Reset to 0 on any tool-using turn — that path returns via
   // the bottom-of-loop next-turn state, not through here.
   let emptyTurnNudges = 0
+  let stopHookBlocks = 0
 
   // Snapshot immutable env/statsig/session state once at entry. See QueryConfig
   // for what's included and why feature() gates are intentionally excluded.
@@ -1315,6 +1319,16 @@ ${internalContinuationInstruction}`,
         return { reason: 'stop_hook_prevented' }
       }
 
+      if (
+        stopHookResult.blockingErrors.length > 0 &&
+        ++stopHookBlocks > MAX_STOP_HOOK_BLOCKS
+      ) {
+        yield createSystemMessage(
+          `Stopped: a Stop hook blocked ${MAX_STOP_HOOK_BLOCKS} times in a row.`,
+          'warning',
+        )
+        return { reason: 'stop_hook_prevented' }
+      }
       if (stopHookResult.blockingErrors.length > 0) {
         const next: State = {
           messages: [
@@ -1910,6 +1924,7 @@ ${internalContinuationInstruction}`,
     // Real progress this turn (the model used tools) — clear the empty-turn
     // nudge budget so a later genuine stall gets the full allowance again.
     emptyTurnNudges = 0
+    stopHookBlocks = 0
 
     queryCheckpoint('query_recursive_call')
     const next: State = {

@@ -130,6 +130,7 @@ export class PaneBackendExecutor implements TeammateExecutor {
       let inheritedFlags = buildInheritedCliFlags({
         planModeRequired: config.planModeRequired,
         permissionMode: appState.toolPermissionContext.mode,
+        disallowedTools: appState.toolPermissionContext.alwaysDenyRules.cliArg,
       })
 
       // If teammate has a custom model, add --model flag (or replace inherited one)

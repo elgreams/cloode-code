@@ -1385,6 +1385,39 @@ export const GH_READ_ONLY_COMMANDS: Record<string, ExternalCommandConfig> = {
 
 export const DOCKER_READ_ONLY_COMMANDS: Record<string, ExternalCommandConfig> =
   {
+    // Not --url or --host, which can connect to another server
+    'docker ps': {
+      safeFlags: {
+        '-a': 'none',
+        '--all': 'none',
+        '-f': 'string',
+        '--filter': 'string',
+        '--format': 'string',
+        '-n': 'number',
+        '--last': 'number',
+        '-l': 'none',
+        '--latest': 'none',
+        '--no-trunc': 'none',
+        '-q': 'none',
+        '--quiet': 'none',
+        '-s': 'none',
+        '--size': 'none',
+      },
+    },
+    'docker images': {
+      safeFlags: {
+        '-a': 'none',
+        '--all': 'none',
+        '--digests': 'none',
+        '-f': 'string',
+        '--filter': 'string',
+        '--format': 'string',
+        '--no-trunc': 'none',
+        '-q': 'none',
+        '--quiet': 'none',
+        '--tree': 'none',
+      },
+    },
     'docker logs': {
       safeFlags: {
         '--follow': 'none',
@@ -1503,11 +1536,7 @@ export const RIPGREP_READ_ONLY_COMMANDS: Record<string, ExternalCommandConfig> =
 // Unix-specific commands (cat, head, wc, etc.) belong in BashTool's READONLY_COMMANDS.
 // ---------------------------------------------------------------------------
 
-export const EXTERNAL_READONLY_COMMANDS: readonly string[] = [
-  // Cross-platform external tools that work the same in bash and PowerShell on Windows
-  'docker ps',
-  'docker images',
-] as const
+export const EXTERNAL_READONLY_COMMANDS: readonly string[] = [] as const
 
 // ---------------------------------------------------------------------------
 // UNC path detection (shared across Bash and PowerShell)

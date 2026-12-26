@@ -13,8 +13,21 @@ import { jsonParse } from '../slowOperations.js'
 export async function validateManifest(
   manifestJson: unknown,
 ): Promise<McpbManifest> {
-  const { McpbManifestSchema } = await import('@anthropic-ai/mcpb')
-  const parseResult = McpbManifestSchema.safeParse(manifestJson)
+  const { VERSIONED_MANIFEST_SCHEMAS } = await import(
+    '@anthropic-ai/mcpb/schemas'
+  )
+  const { manifest_version, dxt_version } = (manifestJson ?? {}) as {
+    manifest_version?: string
+    dxt_version?: string
+  }
+  const version = manifest_version ?? dxt_version ?? '0.1'
+  if (!Object.hasOwn(VERSIONED_MANIFEST_SCHEMAS, version)) {
+    throw new Error(`Invalid manifest: unsupported version ${version}`)
+  }
+  const parseResult =
+    VERSIONED_MANIFEST_SCHEMAS[
+      version as keyof typeof VERSIONED_MANIFEST_SCHEMAS
+    ].safeParse(manifestJson)
 
   if (!parseResult.success) {
     const errors = parseResult.error.flatten()
@@ -30,7 +43,7 @@ export async function validateManifest(
     throw new Error(`Invalid manifest: ${errorMessages}`)
   }
 
-  return parseResult.data
+  return parseResult.data as McpbManifest
 }
 
 /**

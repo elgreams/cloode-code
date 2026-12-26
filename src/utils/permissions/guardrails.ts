@@ -156,7 +156,12 @@ function wrapped(argv: string[]): string[][] {
       if (!/^-(?:exec|ok)(?:dir)?$/.test(arg)) return []
       const rest = argv.slice(i + 1)
       const end = rest.findIndex(a => a === ';' || a === '+')
-      return [end === -1 ? rest : rest.slice(0, end)]
+      // {} stands for the files that find comes across
+      return [
+        (end === -1 ? rest : rest.slice(0, end)).map(a =>
+          a.replaceAll('{}', UNKNOWN),
+        ),
+      ]
     })
   }
   const valueFlags = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name]! : null

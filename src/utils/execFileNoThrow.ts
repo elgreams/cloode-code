@@ -36,7 +36,9 @@ export function execFileNoThrow(
     abortSignal: options.abortSignal,
     timeout: options.timeout,
     preserveOutputOnError: options.preserveOutputOnError,
-    cwd: options.useCwd ? getCwd() : undefined,
+    // On unless turned off. Passing another option used to turn it off too, so
+    // git could check or change a different folder than the session's.
+    cwd: options.useCwd === false ? undefined : getCwd(),
     env: options.env,
     stdin: options.stdin,
     input: options.input,

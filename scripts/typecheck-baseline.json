@@ -299,7 +299,6 @@
   "src/utils/cronScheduler.ts TS2339": 1,
   "src/utils/cronScheduler.ts TS2345": 1,
   "src/utils/deepLink/protocolHandler.ts TS2339": 1,
-  "src/utils/dxt/helpers.ts TS2339": 2,
   "src/utils/dxt/helpers.ts TS2724": 1,
   "src/utils/effort.ts TS2304": 3,
   "src/utils/envUtils.ts TS2307": 1,

@@ -1,4 +1,5 @@
 import { c as _c } from "react/compiler-runtime";
+import { renameSync } from 'fs';
 import React from 'react';
 import { Box, render, Text } from '../ink.js';
 import { KeybindingSetup } from '../keybindings/KeybindingProviderSetup.js';
@@ -141,6 +142,8 @@ export async function showInvalidConfigDialog({
           void resolve();
           process.exit(1);
         }} onReset={() => {
+          // Keep the old file, so its contents can still be recovered
+          renameSync(error.filePath, `${error.filePath}.invalid-${Date.now()}`);
           writeFileSync_DEPRECATED(error.filePath, jsonStringify(error.defaultConfig, null, 2), {
             flush: false,
             encoding: 'utf8'

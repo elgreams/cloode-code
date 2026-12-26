@@ -69,7 +69,7 @@ import {
   getSonnet1mExpTreatmentEnabled,
 } from '../../utils/context.js'
 import { resolveAppliedEffort } from '../../utils/effort.js'
-import { isEnvTruthy } from '../../utils/envUtils.js'
+import { isEnvDefinedFalsy, isEnvTruthy } from '../../utils/envUtils.js'
 import { errorMessage } from '../../utils/errors.js'
 import { computeFingerprintFromMessages } from '../../utils/fingerprint.js'
 import { captureAPIRequest, logError } from '../../utils/log.js'
@@ -1874,17 +1874,18 @@ async function* queryModel(
     // kill hung streams. Without this, a silently dropped connection can hang
     // the session indefinitely since the SDK's request timeout only covers the
     // initial fetch(), not the streaming body.
-    // Default the idle watchdog ON for openai-compat models (NIM, OpenRouter,
+    // Other models get 5 minutes, as they can think for a while between chunks.
+    // It's shorter for openai-compat models (NIM, OpenRouter,
     // vLLM, Ollama, …). Their free/community endpoints can accept a request,
     // send one opening chunk, then silently stall forever — and unlike the
-    // first-party SDK there's no server-side keepalive to break the hang. The
-    // env var still force-enables it for any model (and is the only way to turn
-    // it on for Claude/Codex, whose behavior is otherwise unchanged).
-    const streamWatchdogEnabled =
-      isEnvTruthy(process.env.CLAUDE_ENABLE_STREAM_WATCHDOG) ||
-      isOpenAICompatModel(options.model)
+    // first-party SDK there's no server-side keepalive to break the hang.
+    // CLAUDE_ENABLE_STREAM_WATCHDOG=0 turns it off.
+    const streamWatchdogEnabled = !isEnvDefinedFalsy(
+      process.env.CLAUDE_ENABLE_STREAM_WATCHDOG,
+    )
     const STREAM_IDLE_TIMEOUT_MS =
-      parseInt(process.env.CLAUDE_STREAM_IDLE_TIMEOUT_MS || '', 10) || 90_000
+      parseInt(process.env.CLAUDE_STREAM_IDLE_TIMEOUT_MS || '', 10) ||
+      (isOpenAICompatModel(options.model) ? 90_000 : 300_000)
     const STREAM_IDLE_WARNING_MS = STREAM_IDLE_TIMEOUT_MS / 2
     let streamIdleAborted = false
     // performance.now() snapshot when watchdog fires, for measuring abort propagation delay

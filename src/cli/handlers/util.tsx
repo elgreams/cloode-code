@@ -257,6 +257,11 @@ export async function listSessionsHandler(options: {
 export async function installHandler(target: string | undefined, options: {
   force?: boolean;
 }): Promise<void> {
+  // This would download Anthropic's own version and replace `claude` with it
+  if (!MACRO.PACKAGE_URL.startsWith('@anthropic-ai/')) {
+    process.stderr.write('To install or update, rerun the install script from the repository.\n');
+    process.exit(1);
+  }
   const {
     setup
   } = await import('../../setup.js');
