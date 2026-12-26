@@ -163,7 +163,7 @@ export async function teeWritesElsewhere(
         if (path.includes(UNKNOWN)) return true
         const file = absolutePath(path, cmd.cwd)
         return (
-          !/^\/dev\/(?:null|stdout|stderr|tty)$/.test(file) &&
+          !/^\/dev\/(?:null|stdout|stderr|tty)$/.test(path) &&
           (!pathInAllowedWorkingPath(file, context) ||
             !checkPathSafetyForAutoEdit(file).safe)
         )
