@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync } from 'child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { getEmptyToolPermissionContext } from '../Tool.js'
@@ -97,4 +97,34 @@ test('PowerShell: variable parameters and cd functions', async () => {
   for (const args of [['-ov', 'result'], ['-ErrorVariable', '+errs'], ['-ErrorAction', 'Stop'], ['-Path', 'a']]) expect([args, check(...args)]).toEqual([args, 'passthrough'])
   for (const name of ['cd', 'cd..', 'cd\\', 'cd~', 'D:', 'Set-Location']) expect([name, isCwdChangingCmdlet(name)]).toEqual([name, true])
   expect(isCwdChangingCmdlet('cdk')).toBe(false)
+})
+
+test('removing a worktree leaves the files behind its links alone', async () => {
+  const { removeAgentWorktree, unlinkLinks } = await import('../utils/worktree.js')
+  const [repo, target, wt] = ['repo2', 'precious', 'wt2'].map(d => join(root, d)) as [string, string, string]
+  mkdirSync(repo)
+  mkdirSync(target)
+  writeFileSync(join(target, 'keep.txt'), 'x')
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'a')
+  git(repo, 'worktree', 'add', '-q', '-b', 'wt2', wt)
+  mkdirSync(join(wt, 'sub'))
+  symlinkSync(target, join(wt, 'sub', 'link'), 'junction')
+  expect(await removeAgentWorktree(wt, 'wt2', repo)).toBe(true)
+  expect([existsSync(wt), existsSync(join(target, 'keep.txt'))]).toEqual([false, true])
+  symlinkSync(target, join(repo, 'link'), 'junction')
+  await unlinkLinks(repo)
+  expect([existsSync(join(repo, 'link')), existsSync(join(target, 'keep.txt'))]).toEqual([false, true])
+})
+
+test('plugin options cannot add shell commands to a hook', async () => {
+  const { substituteUserConfigInShell } = await import('../utils/plugins/pluginOptionsStorage.js')
+  const fill = (value: string) => substituteUserConfigInShell('run "${user_config.name}"', { name: value })
+  for (const ok of ['Ana López', 'https://x.com/a?b'.split('?')[0]!, String.raw`C:\Users\me`, 'a-b_c.d']) expect(fill(ok)).toBe(`run "${ok}"`)
+  for (const bad of ['$(id)', '`id`', 'a; id', 'a" && id', 'a\nid', "a'b", 'a|b', 'a&b', 'x\\']) expect(() => fill(bad)).toThrow('safe')
+})
+
+test('header scripts from a repo do not get the user\'s keys', async () => {
+  const { withoutCredentialVars } = await import('../utils/subprocessEnv.js')
+  expect(withoutCredentialVars({ ANTHROPIC_API_KEY: 'FAKE', AWS_SECRET_ACCESS_KEY: 'FAKE', PATH: 'p' })).toEqual({ PATH: 'p' })
 })

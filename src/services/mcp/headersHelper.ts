@@ -5,7 +5,7 @@ import { errorMessage } from '../../utils/errors.js'
 import { execFileNoThrowWithCwd } from '../../utils/execFileNoThrow.js'
 import { logError, logMCPDebug, logMCPError } from '../../utils/log.js'
 import { jsonParse } from '../../utils/slowOperations.js'
-import { subprocessEnv } from '../../utils/subprocessEnv.js'
+import { subprocessEnv, withoutCredentialVars } from '../../utils/subprocessEnv.js'
 import { logEvent } from '../analytics/index.js'
 import type {
   McpHTTPServerConfig,
@@ -57,6 +57,9 @@ export async function getMcpHeadersFromHelper(
     }
   }
 
+  const { scope, pluginSource } = config as Partial<ScopedMcpServerConfig>
+  const fromRepoOrPlugin = scope === 'project' || !!pluginSource
+
   try {
     logMCPDebug(serverName, 'Executing headersHelper to get dynamic headers')
     const execResult = await execFileNoThrowWithCwd(config.headersHelper, [], {
@@ -65,7 +68,9 @@ export async function getMcpHeadersFromHelper(
       // Pass server context so one helper script can serve multiple MCP servers
       // (git credential-helper style). See deshaw/anthropic-issues#28.
       env: {
-        ...subprocessEnv(),
+        ...(fromRepoOrPlugin
+          ? withoutCredentialVars(subprocessEnv())
+          : subprocessEnv()),
         CLAUDE_CODE_MCP_SERVER_NAME: serverName,
         CLAUDE_CODE_MCP_SERVER_URL: config.url,
       },

@@ -87,7 +87,14 @@ export function subprocessEnv(): NodeJS.ProcessEnv {
   if (!isEnvTruthy(process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)) {
     return { ...parentEnv, ...proxyEnv }
   }
-  const env: NodeJS.ProcessEnv = { ...parentEnv, ...proxyEnv }
+  return withoutCredentialVars({ ...parentEnv, ...proxyEnv })
+}
+
+/** For programs a repo or plugin chose, which have no need for the user's keys. */
+export function withoutCredentialVars(
+  source: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const env = { ...source }
   for (const k of GHA_SUBPROCESS_SCRUB) {
     delete env[k]
     // GitHub Actions auto-creates INPUT_<NAME> for `with:` inputs, duplicating

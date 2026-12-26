@@ -369,6 +369,26 @@ export function substituteUserConfigVariables(
 }
 
 /**
+ * SECURITY: for text a shell will run. Plain values are inserted as usual, but
+ * one with characters the shell acts on could run a command of its own.
+ */
+export function substituteUserConfigInShell(
+  command: string,
+  userConfig: PluginOptionValues,
+): string {
+  for (const [, key] of command.matchAll(/\$\{user_config\.([^}]+)\}/g)) {
+    const value = String(userConfig[key!] ?? '')
+    if (!/^[\p{L}\p{N}_@%+=:,./~\\ -]*$/u.test(value) || value.endsWith('\\')) {
+      throw new Error(
+        `The plugin option "${key}" has characters that aren't safe in a shell command. ` +
+          `The hook can read it from $CLAUDE_PLUGIN_OPTION_${key!.toUpperCase()} instead.`,
+      )
+    }
+  }
+  return substituteUserConfigVariables(command, userConfig)
+}
+
+/**
  * Content-safe variant for skill/agent prose. Differences from
  * `substituteUserConfigVariables`:
  *

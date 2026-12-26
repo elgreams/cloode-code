@@ -8,8 +8,10 @@ import {
   readdir,
   readFile,
   realpath,
+  rmdir,
   stat,
   symlink,
+  unlink,
   utimes,
 } from 'fs/promises'
 import ignore from 'ignore'
@@ -406,11 +408,7 @@ async function getOrCreateWorktree(
     // fast-resume (rev-parse HEAD) would succeed and present a broken worktree
     // as "resumed". Tear it down before propagating the error.
     const tearDown = async (msg: string): Promise<never> => {
-      await execFileNoThrowWithCwd(
-        gitExe(),
-        ['worktree', 'remove', '--force', worktreePath],
-        { cwd: repoRoot },
-      )
+      await gitRemoveWorktree(worktreePath, repoRoot)
       throw new Error(msg)
     }
     const { code: sparseCode, stderr: sparseErr } =
@@ -823,6 +821,39 @@ export async function keepWorktree(): Promise<void> {
 }
 
 /**
+ * Removes links without following them. On Windows, git deletes the files inside
+ * a junction's target, which can be anywhere on the disk.
+ */
+export async function unlinkLinks(dir: string): Promise<void> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isSymbolicLink()) {
+      await unlink(path).catch(() => rmdir(path))
+    } else if (entry.isDirectory()) {
+      await unlinkLinks(path)
+    }
+  }
+}
+
+export async function gitRemoveWorktree(worktreePath: string, cwd: string) {
+  if (getPlatform() === 'windows') {
+    try {
+      await unlinkLinks(worktreePath)
+    } catch (error) {
+      // Deleting past a link we couldn't remove isn't worth the risk
+      if (getErrnoCode(error) !== 'ENOENT') {
+        return { stdout: '', stderr: errorMessage(error), code: 1 }
+      }
+    }
+  }
+  return execFileNoThrowWithCwd(
+    gitExe(),
+    ['worktree', 'remove', '--force', worktreePath],
+    { cwd },
+  )
+}
+
+/**
  * What removing a worktree would destroy, or null if that can't be determined
  * (treat as unsafe). Counts commits no other branch or remote has, rather than
  * commits since this session started: a resumed worktree can hold older ones.
@@ -894,11 +925,7 @@ export async function cleanupWorktree(): Promise<void> {
       // CWD that execFileNoThrow defaults to). If the model cd'd to a non-repo
       // dir, the bare execFileNoThrow variant would fail silently here.
       const { code: removeCode, stderr: removeError } =
-        await execFileNoThrowWithCwd(
-          gitExe(),
-          ['worktree', 'remove', '--force', worktreePath],
-          { cwd: originalCwd },
-        )
+        await gitRemoveWorktree(worktreePath, originalCwd)
 
       if (removeCode !== 0) {
         logForDebugging(`Failed to remove linked worktree: ${removeError}`, {
@@ -1041,11 +1068,7 @@ export async function removeAgentWorktree(
 
   // Run from the main repo root, not the worktree (which we're about to delete)
   const { code: removeCode, stderr: removeError } =
-    await execFileNoThrowWithCwd(
-      gitExe(),
-      ['worktree', 'remove', '--force', worktreePath],
-      { cwd: gitRoot },
-    )
+    await gitRemoveWorktree(worktreePath, gitRoot)
 
   if (removeCode !== 0) {
     logForDebugging(`Failed to remove agent worktree: ${removeError}`, {

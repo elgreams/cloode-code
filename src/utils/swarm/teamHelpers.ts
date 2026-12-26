@@ -6,8 +6,7 @@ import { getSessionCreatedTeams } from '../../bootstrap/state.js'
 import { logForDebugging } from '../debug.js'
 import { getTeamsDir } from '../envUtils.js'
 import { errorMessage, getErrnoCode } from '../errors.js'
-import { execFileNoThrowWithCwd } from '../execFileNoThrow.js'
-import { gitExe } from '../git.js'
+import { gitRemoveWorktree } from '../worktree.js'
 import { lazySchema } from '../lazySchema.js'
 import type { PermissionMode } from '../permissions/PermissionMode.js'
 import { jsonParse, jsonStringify } from '../slowOperations.js'
@@ -511,11 +510,7 @@ async function destroyWorktree(worktreePath: string): Promise<void> {
 
   // Try to remove using git worktree remove command
   if (mainRepoPath) {
-    const result = await execFileNoThrowWithCwd(
-      gitExe(),
-      ['worktree', 'remove', '--force', worktreePath],
-      { cwd: mainRepoPath },
-    )
+    const result = await gitRemoveWorktree(worktreePath, mainRepoPath)
 
     if (result.code === 0) {
       logForDebugging(

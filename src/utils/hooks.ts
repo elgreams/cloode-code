@@ -23,7 +23,7 @@ import { DEFAULT_HOOK_SHELL } from './shell/shellProvider.js'
 import { buildPowerShellArgs } from './shell/powershellProvider.js'
 import {
   loadPluginOptions,
-  substituteUserConfigVariables,
+  substituteUserConfigInShell,
 } from './plugins/pluginOptionsStorage.js'
 import { getPluginDataDir } from './plugins/pluginDirectories.js'
 import {
@@ -852,7 +852,7 @@ async function execCommandHook(
       // Throws if a referenced key is missing — that means the hook uses a key
       // that's either not declared in manifest.userConfig or not yet configured.
       // Caught upstream like any other hook exec failure.
-      command = substituteUserConfigVariables(command, pluginOpts)
+      command = substituteUserConfigInShell(command, pluginOpts)
     }
   }
 
