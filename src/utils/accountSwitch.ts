@@ -16,6 +16,12 @@ import type { SubscriptionType } from '../services/oauth/types.js'
 import { clearOAuthTokenCache, getClaudeAIOAuthTokens } from './auth.js'
 import { getGlobalConfig, saveGlobalConfig } from './config.js'
 import { getSecureStorage } from './secureStorage/index.js'
+import {
+  getCurrentAccountInfo,
+  getWindowAccount,
+  isSameAccount,
+  setWindowAccountId,
+} from './windowAccount.js'
 
 export type SavedAccount = NonNullable<
   ReturnType<typeof getGlobalConfig>['savedAnthropicAccounts']
@@ -25,13 +31,14 @@ export function listSavedAccounts(): SavedAccount[] {
   return getGlobalConfig().savedAnthropicAccounts ?? []
 }
 
+/** The saved account this window is using. */
 export function getActiveAccountId(): string | undefined {
-  return getGlobalConfig().activeAnthropicAccountId
+  return getWindowAccount()?.id ?? getGlobalConfig().activeAnthropicAccountId
 }
 
 /**
- * Snapshot the account currently logged in (the live claudeAiOauth slot) into
- * the saved list under `label`. Returns the saved entry, or null if there is
+ * Snapshot the account this window is using (the live claudeAiOauth slot, unless
+ * the window has its own account) into the saved list under `label`. Returns the saved entry, or null if there is
  * no refreshable OAuth login to snapshot.
  */
 export function saveCurrentAccount(label: string): SavedAccount | null {
@@ -48,8 +55,15 @@ export function saveCurrentAccount(label: string): SavedAccount | null {
     return null
   }
 
+  const own = getWindowAccount()
+  const account = getCurrentAccountInfo()
+  const previous = listSavedAccounts().find(a => a.label === label)
   const entry: SavedAccount = {
-    id: randomUUID(),
+    // Re-saving the same account keeps its id: other windows may be using it.
+    id:
+      previous && isSameAccount(previous.account, account)
+        ? previous.id
+        : randomUUID(),
     label,
     tokens: {
       accessToken: tokens.accessToken,
@@ -59,10 +73,10 @@ export function saveCurrentAccount(label: string): SavedAccount | null {
       subscriptionType: tokens.subscriptionType ?? null,
       rateLimitTier: tokens.rateLimitTier ?? null,
     },
-    accountEmail: getGlobalConfig().oauthAccount?.emailAddress,
+    accountEmail: account?.emailAddress,
     // Snapshot the full profile so a switch can restore the displayed identity
     // (banner/whoami), not just the token.
-    account: getGlobalConfig().oauthAccount,
+    account,
     addedAt: Date.now(),
   }
 
@@ -74,13 +88,14 @@ export function saveCurrentAccount(label: string): SavedAccount | null {
     return {
       ...cfg,
       savedAnthropicAccounts: [...others, entry],
-      // A save always snapshots whatever's currently in the live slot, so the
-      // freshly-saved entry IS the active account. Point at it unconditionally
-      // — otherwise saving a just-logged-in second account leaves the pointer
-      // (and the list's "*" marker) stuck on the first.
-      activeAnthropicAccountId: entry.id,
+      // Without a per-window account, a save snapshots whatever's currently in
+      // the live slot, so the freshly-saved entry IS the active account. Point
+      // at it — otherwise saving a just-logged-in second account leaves the
+      // pointer (and the list's "*" marker) stuck on the first.
+      ...(own ? {} : { activeAnthropicAccountId: entry.id }),
     }
   })
+  if (own) setWindowAccountId(entry.id)
   return entry
 }
 
@@ -88,10 +103,20 @@ export function saveCurrentAccount(label: string): SavedAccount | null {
  * Write a saved account's token block into the live secure-storage slot and
  * clear the memoized token cache so the next request uses it. Returns false if
  * no such account or the storage write failed.
+ *
+ * With per-window accounts on, only this window switches; the live slot is left
+ * alone.
  */
 export function switchToAccount(id: string): boolean {
   const account = listSavedAccounts().find(a => a.id === id)
   if (!account) return false
+
+  if (getGlobalConfig().perWindowAccounts) {
+    setWindowAccountId(id)
+    clearOAuthTokenCache()
+    resetLimitSignal()
+    return true
+  }
 
   const secureStorage = getSecureStorage()
   const storageData = secureStorage.read() || {}

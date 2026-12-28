@@ -1,4 +1,7 @@
-import { checkQuotaStatus } from '../../services/claudeAiLimits.js'
+import {
+  checkQuotaStatus,
+  resetLimitSignal,
+} from '../../services/claudeAiLimits.js'
 import type { LocalCommandCall } from '../../types/command.js'
 import {
   getActiveAccountId,
@@ -8,8 +11,10 @@ import {
   setAccountExhausted,
   switchToAccount,
 } from '../../utils/accountSwitch.js'
+import { clearOAuthTokenCache } from '../../utils/auth.js'
 import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js'
 import { formatResetTime } from '../../utils/format.js'
+import { getWindowAccount } from '../../utils/windowAccount.js'
 
 const USAGE = [
   'Multi-account switching. Subcommands:',
@@ -17,6 +22,7 @@ const USAGE = [
   '  /account list           List saved accounts',
   '  /account use <label>    Switch the active account to <label>',
   '  /account remove <label> Forget a saved account',
+  '  /account per-window [on|off] Let each window use its own account',
   '  /account failover [on|off]  Toggle auto-failover when a limit is hit',
   '  /account usage [on|off]     Toggle the usage footer line',
 ].join('\n')
@@ -68,7 +74,7 @@ export const call: LocalCommandCall = async args => {
         const sub = a.tokens.subscriptionType
           ? ` [${a.tokens.subscriptionType}]`
           : ''
-        const tag = active ? '  (active)' : ''
+        const tag = active ? `  (active${getGlobalConfig().perWindowAccounts ? ' in this window' : ''})` : ''
         const tok = `  …${a.tokens.accessToken.slice(-8)}`
         const limited =
           a.exhaustedUntil && a.exhaustedUntil > nowSec
@@ -78,7 +84,7 @@ export const call: LocalCommandCall = async args => {
       })
       return {
         type: 'text',
-        value: `Saved accounts (auto-failover ${onOff(getGlobalConfig().autoAccountFailover)}, usage footer ${onOff(getGlobalConfig().accountUsageFooterEnabled)}):\n${lines.join('\n')}`,
+        value: `Saved accounts (per-window ${onOff(getGlobalConfig().perWindowAccounts)}, auto-failover ${onOff(getGlobalConfig().autoAccountFailover)}, usage footer ${onOff(getGlobalConfig().accountUsageFooterEnabled)}):\n${lines.join('\n')}`,
       }
     }
 
@@ -97,6 +103,43 @@ export const call: LocalCommandCall = async args => {
         value: enabled
           ? 'Account usage footer ON. Usage will appear as a separate footer line when Anthropic usage data is available.'
           : 'Account usage footer OFF.',
+      }
+    }
+
+    case 'per-window': {
+      const arg = label.toLowerCase()
+      if (arg !== 'on' && arg !== 'off') {
+        return {
+          type: 'text',
+          value: `Per-window accounts are ${onOff(getGlobalConfig().perWindowAccounts)}. Use /account per-window on|off to change it.`,
+        }
+      }
+      const enabled = arg === 'on'
+      if (enabled === !!getGlobalConfig().perWindowAccounts) {
+        return { type: 'text', value: `Per-window accounts are already ${arg}.` }
+      }
+      const before = getActiveAccountId()
+      saveGlobalConfig(cfg => ({ ...cfg, perWindowAccounts: enabled }))
+      clearOAuthTokenCache()
+      // Turning it off can move this window back to a different account.
+      if (getActiveAccountId() !== before) {
+        resetLimitSignal()
+        void checkQuotaStatus().catch(() => {})
+      }
+      if (!enabled) {
+        return {
+          type: 'text',
+          value:
+            'Per-window accounts OFF. All windows are back on the shared login, and /account use switches every window.',
+        }
+      }
+      return {
+        type: 'text',
+        value: `Per-window accounts ON. /account use and auto-failover now change only the window they happen in. New windows start on the shared login.${
+          getWindowAccount()
+            ? ''
+            : '\nThe current login isn’t saved, so windows using it will still change together after a /login. Run /account save <label> to fix that.'
+        }`,
       }
     }
 
@@ -144,7 +187,7 @@ export const call: LocalCommandCall = async args => {
       return {
         type: 'text',
         value: ok
-          ? `Switched to "${account.label}". The next request will use this account.`
+          ? `Switched ${getGlobalConfig().perWindowAccounts ? 'this window ' : ''}to "${account.label}". The next request will use this account.`
           : `Failed to switch to "${account.label}" (could not write credentials).`,
       }
     }
@@ -157,8 +200,17 @@ export const call: LocalCommandCall = async args => {
       if (!account) {
         return { type: 'text', value: `No saved account named "${label}".` }
       }
+      const own = getWindowAccount()?.id === account.id
       removeSavedAccount(account.id)
-      return { type: 'text', value: `Removed "${account.label}".` }
+      if (own) {
+        clearOAuthTokenCache()
+        resetLimitSignal()
+        void checkQuotaStatus().catch(() => {})
+      }
+      return {
+        type: 'text',
+        value: `Removed "${account.label}".${own ? ' This window is back on the shared login.' : ''}`,
+      }
     }
 
     default:

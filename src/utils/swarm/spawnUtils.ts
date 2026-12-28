@@ -12,6 +12,7 @@ import {
 import { quote } from '../bash/shellQuote.js'
 import { isInBundledMode } from '../bundledMode.js'
 import type { PermissionMode } from '../permissions/PermissionMode.js'
+import { getWindowAccount, WINDOW_ACCOUNT_ENV } from '../windowAccount.js'
 import { getTeammateModeFromSnapshot } from './backends/teammateModeSnapshot.js'
 import { TEAMMATE_COMMAND_ENV_VAR } from './constants.js'
 
@@ -149,6 +150,11 @@ export function buildInheritedEnvVars(): string {
     if (value !== undefined && value !== '') {
       envVars.push(`${key}=${quote([value])}`)
     }
+  }
+
+  const ownAccount = getWindowAccount()
+  if (ownAccount) {
+    envVars.push(`${WINDOW_ACCOUNT_ENV}=${quote([ownAccount.id])}`)
   }
 
   return envVars.join(' ')

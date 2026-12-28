@@ -4,8 +4,8 @@ import {
   getSubscriptionType,
   isClaudeAISubscriber,
 } from './auth.js'
-import { getGlobalConfig } from './config.js'
 import { isEnvTruthy } from './envUtils.js'
+import { getCurrentAccountInfo } from './windowAccount.js'
 
 export function hasConsoleBillingAccess(): boolean {
   // Check if cost reporting is disabled via environment variable
@@ -28,9 +28,9 @@ export function hasConsoleBillingAccess(): boolean {
     return false
   }
 
-  const config = getGlobalConfig()
-  const orgRole = config.oauthAccount?.organizationRole
-  const workspaceRole = config.oauthAccount?.workspaceRole
+  const account = getCurrentAccountInfo()
+  const orgRole = account?.organizationRole
+  const workspaceRole = account?.workspaceRole
 
   if (!orgRole || !workspaceRole) {
     return false // hide cost for grandfathered users who have not re-authed since we've added roles
@@ -68,8 +68,7 @@ export function hasClaudeAiBillingAccess(): boolean {
   }
 
   // Team/Enterprise - check for admin or billing roles
-  const config = getGlobalConfig()
-  const orgRole = config.oauthAccount?.organizationRole
+  const orgRole = getCurrentAccountInfo()?.organizationRole
 
   return (
     !!orgRole &&

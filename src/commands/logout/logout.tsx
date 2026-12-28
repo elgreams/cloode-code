@@ -10,9 +10,11 @@ import { getClaudeAIOAuthTokens, removeApiKey } from '../../utils/auth.js';
 import { clearBetasCaches } from '../../utils/betas.js';
 import { deleteConfigBackups, getGlobalConfig, saveGlobalConfig } from '../../utils/config.js';
 import { gracefulShutdownSync } from '../../utils/gracefulShutdown.js';
+import { removeSavedAccount } from '../../utils/accountSwitch.js';
 import { getSecureStorage } from '../../utils/secureStorage/index.js';
 import { clearToolSchemaCache } from '../../utils/toolSchemaCache.js';
 import { resetUserCache } from '../../utils/user.js';
+import { getWindowAccount, isSameAccount } from '../../utils/windowAccount.js';
 export async function performLogout({
   clearOnboarding = false
 }): Promise<void> {
@@ -86,6 +88,18 @@ export async function clearAuthRelatedCaches(): Promise<void> {
 }
 export async function call(_onDone: unknown, _context: unknown, args: string): Promise<React.ReactNode> {
   const all = args.trim() === 'all';
+  const own = getWindowAccount();
+  if (!all && own && !isSameAccount(own.account, getGlobalConfig().oauthAccount)) {
+    // This window is on its own account, so leave the shared login alone.
+    removeSavedAccount(own.id);
+    setTimeout(() => {
+      gracefulShutdownSync(0, 'logout');
+    }, 200);
+    return <Text>
+        Successfully logged out from "{own.label}". The login your other windows
+        share is unchanged. Run &quot;/logout all&quot; to remove everything.
+      </Text>;
+  }
   const uuid = getGlobalConfig().oauthAccount?.accountUuid;
   await performLogout({
     clearOnboarding: true

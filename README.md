@@ -351,13 +351,22 @@ Everything lives under the `/account` command:
 /account list              # show saved accounts, active marker, and limit status
 /account use <label>       # switch the active account (takes effect next request)
 /account remove <label>    # forget a saved account
+/account per-window [on|off] # let each window use its own account
 /account failover [on|off] # auto-switch when the active account is exhausted
 /account usage [on|off]    # show a live usage line in the prompt footer
 ```
 
 **Switching is live.** A switch writes the chosen account's token into the active
 slot and takes effect on the next request, with no restart. The displayed identity
-(email/profile) follows the switch too.
+(email/profile) follows the switch too. By default all windows share one login, so
+a switch in one window moves them all.
+
+**A different account in each window (`/account per-window on`, default off).**
+`/account use` and auto-failover then change only the window they happen in. Save
+your accounts with `/account save` first; a login that isn't saved is still shared.
+New windows start on the shared login, and `/login` replaces that shared login.
+`/account per-window off` puts every window back on it. The setting applies to all
+windows, but ones opened before you updated Cloode Code need a restart.
 
 **Auto-failover (`/account failover on`, default off).** When the active account
 is exhausted, the *next* request rolls over to the next non-exhausted saved

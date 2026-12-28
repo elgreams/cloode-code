@@ -13,6 +13,7 @@ import { enableConfigs, getGlobalConfig, saveGlobalConfig } from '../config.js'
 import { logForDebugging } from '../debug.js'
 import { isEnvTruthy } from '../envUtils.js'
 import { sideQuery } from '../sideQuery.js'
+import { getCurrentAccountInfo } from '../windowAccount.js'
 import { getAllSocketPaths, getSecureSocketPath } from './common.js'
 import { importClaudeForChromePackage } from './package.js'
 
@@ -137,7 +138,7 @@ export function createChromeContext(
       bridgeConfig: {
         url: chromeBridgeUrl,
         getUserId: async () => {
-          return getGlobalConfig().oauthAccount?.accountUuid
+          return getCurrentAccountInfo()?.accountUuid
         },
         getOAuthToken: async () => {
           return getClaudeAIOAuthTokens()?.accessToken ?? ''

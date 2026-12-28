@@ -44,6 +44,7 @@ import {
   buildAccountProperties,
   buildAPIProviderProperties,
 } from '../../utils/status.js'
+import { setWindowAccountId } from '../../utils/windowAccount.js'
 
 /**
  * Returns true if the token carries any Anthropic-issued scope (user:* or org:*).
@@ -62,6 +63,8 @@ function hasAnyAnthropicScope(scopes: string[] | undefined): boolean {
 export async function installOAuthTokens(tokens: OAuthTokens): Promise<void> {
   // Clear old state before saving new credentials
   await performLogout({ clearOnboarding: false })
+  // This window moves to the new login, even if it had its own account.
+  setWindowAccountId(undefined)
 
   // Reuse pre-fetched profile if available, otherwise fetch fresh
   const profile =

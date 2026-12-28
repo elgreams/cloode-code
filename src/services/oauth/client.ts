@@ -20,6 +20,11 @@ import {
 import type { AccountInfo } from '../../utils/config.js'
 import { getGlobalConfig, saveGlobalConfig } from '../../utils/config.js'
 import { logForDebugging } from '../../utils/debug.js'
+import {
+  getCurrentAccountInfo,
+  getWindowAccount,
+  updateAccountInfo,
+} from '../../utils/windowAccount.js'
 import { getOauthProfileFromOauthToken } from './getOauthProfile.js'
 import type {
   BillingType,
@@ -189,6 +194,10 @@ export async function refreshOAuthToken(
       : CLAUDE_AI_OAUTH_SCOPES
     ).join(' '),
   }
+  // Read before the request: /account use may switch accounts while it runs.
+  const windowId = getWindowAccount()?.id
+  const accountInfo = getCurrentAccountInfo()
+  const existing = getClaudeAIOAuthTokens()
 
   try {
     const response = await axios.post(getOauthConfig().TOKEN_URL, requestBody, {
@@ -225,12 +234,10 @@ export async function refreshOAuthToken(
     // subscription type for paying users. By passing through existing values,
     // the re-login path writes cached ?? wiped ?? null = cached; and if secure
     // storage was already empty we fall through to the fetch.
-    const config = getGlobalConfig()
-    const existing = getClaudeAIOAuthTokens()
     const haveProfileAlready =
-      config.oauthAccount?.billingType !== undefined &&
-      config.oauthAccount?.accountCreatedAt !== undefined &&
-      config.oauthAccount?.subscriptionCreatedAt !== undefined &&
+      accountInfo?.billingType !== undefined &&
+      accountInfo?.accountCreatedAt !== undefined &&
+      accountInfo?.subscriptionCreatedAt !== undefined &&
       existing?.subscriptionType != null &&
       existing?.rateLimitTier != null
 
@@ -239,7 +246,7 @@ export async function refreshOAuthToken(
       : await fetchProfileInfo(accessToken)
 
     // Update the stored properties if they have changed
-    if (profileInfo && config.oauthAccount) {
+    if (profileInfo && accountInfo) {
       const updates: Partial<AccountInfo> = {}
       if (profileInfo.displayName !== undefined) {
         updates.displayName = profileInfo.displayName
@@ -257,12 +264,7 @@ export async function refreshOAuthToken(
         updates.subscriptionCreatedAt = profileInfo.subscriptionCreatedAt
       }
       if (Object.keys(updates).length > 0) {
-        saveGlobalConfig(current => ({
-          ...current,
-          oauthAccount: current.oauthAccount
-            ? { ...current.oauthAccount, ...updates }
-            : current.oauthAccount,
-        }))
+        updateAccountInfo(windowId, updates)
       }
     }
 
@@ -453,8 +455,7 @@ export async function fetchProfileInfo(accessToken: string): Promise<{
  */
 export async function getOrganizationUUID(): Promise<string | null> {
   // Check global config first to avoid unnecessary API call
-  const globalConfig = getGlobalConfig()
-  const orgUUID = globalConfig.oauthAccount?.organizationUuid
+  const orgUUID = getCurrentAccountInfo()?.organizationUuid
   if (orgUUID) {
     return orgUUID
   }
@@ -501,6 +502,10 @@ export async function populateOAuthAccountInfoIfNeeded(): Promise<boolean> {
   // Wait for any in-flight token refresh to complete first, since
   // refreshOAuthToken already fetches and stores profile info
   await checkAndRefreshOAuthTokenIfNeeded()
+
+  // Below fills in the shared login's identity using this window's token, which
+  // may be for another account. Saved accounts already carry their identity.
+  if (getWindowAccount()) return false
 
   const config = getGlobalConfig()
   if (

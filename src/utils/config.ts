@@ -274,6 +274,11 @@ export type GlobalConfig = {
   }[]
   /** id of the saved account currently written into the live slot. */
   activeAnthropicAccountId?: string
+  /**
+   * Let each window use its own saved account instead of all sharing one login.
+   * Default off. See src/utils/windowAccount.ts.
+   */
+  perWindowAccounts?: boolean
 
   /**
    * Auto-failover: when the active Anthropic account hits its usage limit,
@@ -783,6 +788,7 @@ function createDefaultGlobalConfig(): GlobalConfig {
     cachedGrowthBookFeatures: {},
     respectGitignore: true,
     copyFullResponse: false,
+    perWindowAccounts: false,
     autoAccountFailover: false,
     autoAccountFailoverThreshold: 0.95,
     accountUsageFooterEnabled: false,
@@ -830,6 +836,7 @@ export const GLOBAL_CONFIG_KEYS = [
   'prStatusFooterEnabled',
   'remoteControlAtStartup',
   'remoteDialogSeen',
+  'perWindowAccounts',
   'autoAccountFailover',
   'autoAccountFailoverThreshold',
   'accountUsageFooterEnabled',
@@ -1262,6 +1269,27 @@ export function getGlobalConfig(): GlobalConfig {
     return migrateConfigFields(
       getConfig(getGlobalClaudeFile(), createDefaultGlobalConfig),
     )
+  }
+}
+
+/**
+ * Re-read the global config now instead of waiting for the freshness watcher.
+ * Needed before refreshing a saved account's token: another window may have just
+ * rotated it, and using the old refresh token again would fail.
+ */
+export function reloadGlobalConfig(): void {
+  if (process.env.NODE_ENV === 'test') return
+  try {
+    const stats = getFsImplementation().statSync(getGlobalClaudeFile())
+    const config = migrateConfigFields(
+      getConfig(getGlobalClaudeFile(), createDefaultGlobalConfig),
+    )
+    // A half-written file reads as defaults; keep the good copy.
+    if (wouldLoseAuthState(config)) return
+    globalConfigCache = { config, mtime: stats.mtimeMs }
+    lastReadFileStats = { mtime: stats.mtimeMs, size: stats.size }
+  } catch (e) {
+    logForDebugging(`Failed to reload config: ${e}`, { level: 'error' })
   }
 }
 

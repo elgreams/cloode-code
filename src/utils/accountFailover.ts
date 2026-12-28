@@ -13,7 +13,8 @@
  * Failover is driven solely from the main REPL turn boundary. Teammates,
  * sub-agents and background tasks do not trigger it; they pick up the new token
  * on their next request because the switch is a single global write to the live
- * slot. No mid-stream re-issue.
+ * slot. No mid-stream re-issue. With per-window accounts on, a switch moves only
+ * this process; teammates in their own panes keep the account they started on.
  */
 import {
   currentLimits,

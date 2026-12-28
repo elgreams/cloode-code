@@ -46,6 +46,7 @@ import {
   type AccountInfo,
   checkHasTrustDialogAccepted,
   getGlobalConfig,
+  reloadGlobalConfig,
   saveGlobalConfig,
 } from './config.js'
 import { logAntError, logForDebugging } from './debug.js'
@@ -77,6 +78,11 @@ import {
 import { sleep } from './sleep.js'
 import { jsonParse } from './slowOperations.js'
 import { clearToolSchemaCache } from './toolSchemaCache.js'
+import {
+  getCurrentAccountInfo,
+  getWindowAccount,
+  isSameAccount,
+} from './windowAccount.js'
 
 /** Default TTL for API key helper cache in milliseconds (5 minutes) */
 const DEFAULT_API_KEY_HELPER_TTL = 5 * 60 * 1000
@@ -1253,6 +1259,19 @@ export function saveOAuthTokensIfNeeded(tokens: OAuthTokens): {
   }
 }
 
+/** Tokens of this window's own account, or null if it uses the shared login. */
+function getWindowOAuthTokens(): OAuthTokens | null {
+  const tokens = getWindowAccount()?.tokens
+  if (!tokens) return null
+  return {
+    ...tokens,
+    scopes: tokens.scopes ?? [],
+    subscriptionType: tokens.subscriptionType ?? null,
+    rateLimitTier: (tokens.rateLimitTier ??
+      null) as OAuthTokens['rateLimitTier'],
+  }
+}
+
 export const getClaudeAIOAuthTokens = memoize((): OAuthTokens | null => {
   // --bare: API-key-only. No OAuth env tokens, no keychain, no credentials file.
   if (isBareMode()) return null
@@ -1284,6 +1303,9 @@ export const getClaudeAIOAuthTokens = memoize((): OAuthTokens | null => {
     }
   }
 
+  const windowTokens = getWindowOAuthTokens()
+  if (windowTokens) return windowTokens
+
   try {
     const secureStorage = getSecureStorage()
     const storageData = secureStorage.read()
@@ -1298,7 +1320,9 @@ export const getClaudeAIOAuthTokens = memoize((): OAuthTokens | null => {
     logError(error)
     return null
   }
-})
+  // Keyed by the window's own token (undefined = shared login), so a switch or a
+  // refresh by another window is picked up without clearing the cache.
+}, () => getWindowAccount()?.tokens.accessToken)
 
 /**
  * Clears all OAuth token caches. Call this on 401 errors to ensure
@@ -1309,6 +1333,8 @@ export const getClaudeAIOAuthTokens = memoize((): OAuthTokens | null => {
 export function clearOAuthTokenCache(): void {
   getClaudeAIOAuthTokens.cache?.clear?.()
   clearKeychainCache()
+  // A window's own account keeps its tokens in the global config.
+  if (getWindowAccount()) reloadGlobalConfig()
 }
 
 // ── Codex OAuth token storage ────────────────────────────────────────────────
@@ -1491,6 +1517,11 @@ export async function getClaudeAIOAuthTokensAsync(): Promise<OAuthTokens | null>
     return getClaudeAIOAuthTokens()
   }
 
+  return getWindowOAuthTokens() ?? (await readSharedOAuthTokens())
+}
+
+/** The login shared by all windows, even if this window has its own account. */
+async function readSharedOAuthTokens(): Promise<OAuthTokens | null> {
   try {
     const secureStorage = getSecureStorage()
     const storageData = await secureStorage.readAsync()
@@ -1503,6 +1534,31 @@ export async function getClaudeAIOAuthTokensAsync(): Promise<OAuthTokens | null>
     logError(error)
     return null
   }
+}
+
+/**
+ * If this window's own account is also the shared login, that login may have
+ * been refreshed by a program that doesn't know about saved accounts (such as
+ * the stock `claude`), leaving our saved copy with a dead refresh token. Take
+ * the newer one. Call with fresh caches, while holding the refresh lock.
+ */
+async function adoptNewerSharedLogin(): Promise<void> {
+  const own = getWindowAccount()
+  if (!own || !isSameAccount(own.account, getGlobalConfig().oauthAccount)) return
+  const shared = await readSharedOAuthTokens()
+  if (
+    !shared?.refreshToken ||
+    !shared.expiresAt ||
+    shared.expiresAt <= own.tokens.expiresAt
+  ) {
+    return
+  }
+  const { syncSavedAccountByRefreshToken } = await import('./accountSwitch.js')
+  syncSavedAccountByRefreshToken(own.tokens.refreshToken, {
+    ...shared,
+    refreshToken: shared.refreshToken,
+    expiresAt: shared.expiresAt,
+  })
 }
 
 // In-flight promise for deduplicating concurrent calls
@@ -1564,8 +1620,7 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
 
   // Re-read tokens async to check if they're still expired
   // Another process might have refreshed them
-  getClaudeAIOAuthTokens.cache?.clear?.()
-  clearKeychainCache()
+  clearOAuthTokenCache()
   const freshTokens = await getClaudeAIOAuthTokensAsync()
   if (
     !freshTokens?.refreshToken ||
@@ -1612,8 +1667,8 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
   }
   try {
     // Check one more time after acquiring lock
-    getClaudeAIOAuthTokens.cache?.clear?.()
-    clearKeychainCache()
+    clearOAuthTokenCache()
+    await adoptNewerSharedLogin()
     const lockedTokens = await getClaudeAIOAuthTokensAsync()
     if (
       !lockedTokens?.refreshToken ||
@@ -1632,12 +1687,12 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
         ? undefined
         : lockedTokens.scopes,
     })
-    // /account use may have switched accounts while the refresh was in flight.
-    // Don't overwrite the new account's login with the old one's token.
-    getClaudeAIOAuthTokens.cache?.clear?.()
-    clearKeychainCache()
-    const liveTokens = await getClaudeAIOAuthTokensAsync()
-    const switched = liveTokens?.refreshToken !== lockedTokens.refreshToken
+    // The shared login may belong to another account: /account use may have
+    // switched it while the refresh was in flight, or this window has its own
+    // account. Don't overwrite that login with this one's token.
+    clearOAuthTokenCache()
+    const sharedTokens = await readSharedOAuthTokens()
+    const switched = sharedTokens?.refreshToken !== lockedTokens.refreshToken
     if (!switched) saveOAuthTokensIfNeeded(refreshedTokens)
     // Keep the matching multi-account snapshot current across a refresh. Match
     // by the OLD refresh token (the one we just rotated) — NOT the active
@@ -1667,14 +1722,12 @@ async function checkAndRefreshOAuthTokenIfNeededImpl(
     }
 
     // Clear the cache after refreshing token
-    getClaudeAIOAuthTokens.cache?.clear?.()
-    clearKeychainCache()
+    clearOAuthTokenCache()
     return true
   } catch (error) {
     logError(error)
 
-    getClaudeAIOAuthTokens.cache?.clear?.()
-    clearKeychainCache()
+    clearOAuthTokenCache()
     const currentTokens = await getClaudeAIOAuthTokensAsync()
     if (currentTokens && !needsRefresh(currentTokens)) {
       logEvent('tengu_oauth_token_refresh_race_recovered', {})
@@ -1764,7 +1817,7 @@ export function is1PApiCustomer(): boolean {
  * Returns undefined when using external API keys or third-party services.
  */
 export function getOauthAccountInfo(): AccountInfo | undefined {
-  return isAnthropicAuthEnabled() ? getGlobalConfig().oauthAccount : undefined
+  return isAnthropicAuthEnabled() ? getCurrentAccountInfo() : undefined
 }
 
 /**
