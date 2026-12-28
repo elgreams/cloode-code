@@ -33,6 +33,7 @@ import {
   secretFileReason,
   startupFileReason,
 } from './guardrails.js'
+import { shouldBypassPermissions } from './filesystem.js'
 import { permissionModeTitle } from './PermissionMode.js'
 import type {
   PermissionAskDecision,
@@ -1281,9 +1282,8 @@ async function hasPermissionsToUseToolInner(
     return toolPermissionResult
   }
 
-  // 1g. Safety checks (e.g. .git/, .claude/, .vscode/, shell configs) are
-  // bypass-immune — they must prompt even in bypassPermissions mode.
-  // checkPathSafetyForAutoEdit returns {type:'safetyCheck'} for these paths.
+  // 1g. Safety checks (e.g. .git/, .claude/, .vscode/, shell configs) ask even
+  // if a rule allows the tool. The file checks skip themselves in bypass mode.
   if (
     toolPermissionResult?.behavior === 'ask' &&
     toolPermissionResult.decisionReason?.type === 'safetyCheck'
@@ -1291,8 +1291,9 @@ async function hasPermissionsToUseToolInner(
     return toolPermissionResult
   }
 
-  // 1h. Guardrails: the few irreversible things that ask in every mode. A rule
-  // for the specific command, e.g. Bash(sudo:*), opts out.
+  // 1h. Guardrails: irreversible things that ask even if all of Bash is allowed.
+  // Bypass mode only asks before disasters such as `rm -rf ~`. A rule for the
+  // specific command, e.g. Bash(sudo:*), opts out.
   if (
     toolPermissionResult.behavior !== 'allow' ||
     (toolPermissionResult.decisionReason?.type === 'other' &&
@@ -1302,6 +1303,7 @@ async function hasPermissionsToUseToolInner(
       tool,
       input,
       appState.toolPermissionContext,
+      shouldBypassPermissions(appState.toolPermissionContext),
     )
     if (reason) {
       return {
@@ -1321,18 +1323,7 @@ async function hasPermissionsToUseToolInner(
   // 2a. Check if mode allows the tool to run
   // IMPORTANT: Call getAppState() to get the latest value
   appState = context.getAppState()
-  // Check if permissions should be bypassed:
-  // - Direct bypassPermissions mode
-  // - Plan mode entered from bypass mode, or started in with bypass available
-  //   (prePlanMode unset). Entering plan mode needs no approval, so it must not
-  //   restore bypass after the user has switched away from it.
-  const shouldBypassPermissions =
-    appState.toolPermissionContext.mode === 'bypassPermissions' ||
-    (appState.toolPermissionContext.mode === 'plan' &&
-      appState.toolPermissionContext.isBypassPermissionsModeAvailable &&
-      (appState.toolPermissionContext.prePlanMode ?? 'bypassPermissions') ===
-        'bypassPermissions')
-  if (shouldBypassPermissions) {
+  if (shouldBypassPermissions(appState.toolPermissionContext)) {
     return {
       behavior: 'allow',
       updatedInput: getUpdatedInputOrFallback(toolPermissionResult, input),
@@ -1385,6 +1376,7 @@ async function getGuardrailReason(
   tool: Tool,
   input: { [key: string]: unknown },
   context: ToolPermissionContext,
+  onlyDisasters: boolean,
 ): Promise<string | null> {
   const cwd = getCwd()
   const isPowerShell = tool.name === POWERSHELL_TOOL_NAME
@@ -1403,8 +1395,10 @@ async function getGuardrailReason(
         ...context.additionalWorkingDirectories.keys(),
       ],
       isPowerShell ? 'powershell' : 'bash',
+      onlyDisasters,
     )
   }
+  if (onlyDisasters) return null
   if (tool.isMcp || typeof tool.getPath !== 'function') return null
   const path = tool.getPath(input)
   return tool.isReadOnly(input)

@@ -4,7 +4,12 @@ import {
   parsePowerShellCommand,
 } from '../powershell/parser.js'
 import { absolutePath, system } from './guardrailPaths.js'
-import { ADMIN_REASON, type GuardedCommand, UNKNOWN } from './guardrails.js'
+import {
+  ADMIN_REASON,
+  DISK_REASON,
+  type GuardedCommand,
+  UNKNOWN,
+} from './guardrails.js'
 
 /**
  * Translates PowerShell and cmd.exe into the Unix-style commands guardrails.ts
@@ -148,7 +153,6 @@ const OTHER_DRIVES = /^(?:env|function|variable|alias|cert|wsman):/i
 const REGISTRY_REASON =
   'This changes Windows settings that affect the whole system or run when you log in.'
 const SCHEDULE_REASON = 'This changes the jobs your computer runs on a schedule.'
-const DISK_REASON = 'This will erase a disk.'
 
 type Context = {
   cwd: string

@@ -1359,6 +1359,21 @@ export function checkWritePermissionForTool<Input extends AnyObject>(
   )
 }
 
+/**
+ * - Direct bypassPermissions mode
+ * - Plan mode entered from bypass mode, or started in with bypass available
+ *   (prePlanMode unset). Entering plan mode needs no approval, so it must not
+ *   restore bypass after the user has switched away from it.
+ */
+export function shouldBypassPermissions(context: ToolPermissionContext): boolean {
+  return (
+    context.mode === 'bypassPermissions' ||
+    (context.mode === 'plan' &&
+      context.isBypassPermissionsModeAvailable &&
+      (context.prePlanMode ?? 'bypassPermissions') === 'bypassPermissions')
+  )
+}
+
 function computeWritePermission<Input extends AnyObject>(
   tool: Tool<Input>,
   input: z.infer<Input>,
@@ -1460,7 +1475,10 @@ function computeWritePermission<Input extends AnyObject>(
   // This MUST come before checking allow rules to prevent users from accidentally granting
   // permission to edit protected files
   const safetyCheck = checkPathSafetyForAutoEdit(path, pathsToCheck)
-  if (safetyCheck.safe === false) {
+  if (
+    safetyCheck.safe === false &&
+    !shouldBypassPermissions(toolPermissionContext)
+  ) {
     // SDK suggestion: if under .claude/skills/{name}/, emit the narrowed
     // session-scoped addRules that step 1.6 will honor on the next call.
     // Everything else (.claude/settings.json, .git/, .vscode/, .idea/) falls

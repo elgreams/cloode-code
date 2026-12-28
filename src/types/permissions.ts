@@ -317,7 +317,7 @@ export type PermissionDecisionReason =
       // shell configs) — the classifier can see context and decide. False
       // for Windows path bypass attempts and cross-machine bridge messages.
       classifierApprovable: boolean
-      /** From guardrails.ts: asks even in bypass mode, with "No" preselected */
+      /** From guardrails.ts: asks even if all of Bash is allowed, with "No" preselected */
       guardrail?: true
     }
   | {

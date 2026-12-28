@@ -24,6 +24,7 @@ import {
   checkReadableInternalPath,
   matchingRuleForInput,
   pathInAllowedWorkingPath,
+  shouldBypassPermissions,
 } from '../../utils/permissions/filesystem.js'
 import type { PermissionResult } from '../../utils/permissions/PermissionResult.js'
 import { createReadRuleSuggestion } from '../../utils/permissions/PermissionUpdate.js'
@@ -898,7 +899,7 @@ function isPathAllowed(
   }
 
   // 2.5. For write/create operations, check safety validations
-  if (operationType !== 'read') {
+  if (operationType !== 'read' && !shouldBypassPermissions(context)) {
     const safetyCheck = checkPathSafetyForAutoEdit(
       resolvedPath,
       precomputedPathsToCheck,
