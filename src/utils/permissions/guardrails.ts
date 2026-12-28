@@ -14,9 +14,7 @@ import { readCmdCommands, readPowerShellCommands } from './guardrailsPowerShell.
 
 /**
  * Things that ask even when a rule allows all of Bash, because they are hard to
- * undo or expose logins. With --dangerously-skip-permissions only disasters ask
- * (`onlyDisasters`): erasing a disk, or deleting the system, the home folder, a
- * main folder in it, the whole project or its git history. Don't add anything milder to that:
+ * undo or expose logins. --dangerously-skip-permissions skips all of this:
  * people use that mode so they don't get asked.
  *
  * This catches accidents and obvious attacks. It is not a sandbox: a program or
@@ -404,28 +402,10 @@ function tidy(path: string): string {
   return isInside(path, base) ? `~${path.slice(base.length)}` : path
 }
 
-// Losing one of these is a disaster. What's inside them is judged as normal files.
-const MAIN_HOME_FOLDERS = [
-  'Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Videos', 'Movies',
-  'OneDrive', 'Library', 'AppData', 'AppData/Local', 'AppData/Roaming',
-  'git', 'code', 'projects', 'repos', 'src', 'dev',
-  '.config', '.local', '.local/share', '.ssh', '.gnupg', '.password-store',
-]
-const SYSTEM_FOLDER =
-  /^(?:\/(?:bin|boot|dev|etc|home|lib\d*|media|mnt|nix|opt|proc|root|run|sbin|srv|sys|usr|var|Applications|Library|System|Users|Volumes)|\/usr\/(?:bin|lib\d*|local|sbin|share)|\/var\/lib|\/(?:run\/)?media\/[^/]+(?:\/[^/]+)?|\/Volumes\/[^/]+|[a-z]:\/(?:Windows(?:\/System32)?|Program Files(?: \(x86\))?|ProgramData|Users))$/i
-
-function isMainFolder(path: string): boolean {
-  return (
-    SYSTEM_FOLDER.test(path) ||
-    MAIN_HOME_FOLDERS.map(home).some(f => isInside(path, f) && isInside(f, path))
-  )
-}
-
 function deleteReason(
   target: string,
   cwd: string,
   projectDirs: string[],
-  onlyDisasters: boolean,
 ): string | null {
   // `rm -rf $DIR/` deletes everything if DIR turns out to be empty
   if (target.includes(UNKNOWN)) {
@@ -471,11 +451,6 @@ function deleteReason(
     !isInside(path, userHome)
   ) {
     return null
-  }
-  if (onlyDisasters) {
-    return isMainFolder(path)
-      ? `This will permanently delete a main folder on your computer (${tidy(path)}).`
-      : null
   }
   return `This will permanently delete something outside this project (${tidy(path)}).`
 }
@@ -604,18 +579,15 @@ export function writtenPaths({ argv, writes }: GuardedCommand): string[] {
 function reasonFor(
   cmd: GuardedCommand,
   projectDirs: string[],
-  onlyDisasters: boolean,
 ): string | null {
   const { argv, cwd } = cmd
-  if (cmd.reason && (!onlyDisasters || cmd.reason === DISK_REASON)) {
-    return cmd.reason
-  }
+  if (cmd.reason) return cmd.reason
   const name = programName(argv)
   const args = argv.slice(1)
 
   if (DELETERS.has(name)) {
     for (const target of operands(args)) {
-      const reason = deleteReason(target, cwd, projectDirs, onlyDisasters)
+      const reason = deleteReason(target, cwd, projectDirs)
       if (reason) return reason
     }
   }
@@ -626,14 +598,13 @@ function reasonFor(
       // `find . -name '*.o' -delete` is normal; only the location matters
       const root = comparable(target, cwd)
       if (projectDirs.some(d => isInside(root, d) && isInside(d, root))) continue
-      const reason = deleteReason(target, cwd, projectDirs, onlyDisasters)
+      const reason = deleteReason(target, cwd, projectDirs)
       if (reason) return reason
     }
   }
   if (/^mkfs(?:\.|$)/.test(name) || (name === 'dd' && args.some(a => /^of=\/dev\/(?!null|zero)/.test(a)))) {
     return DISK_REASON
   }
-  if (onlyDisasters) return null
 
   for (const path of cmd.reads) {
     const reason = secretFileReason(path, cwd)
@@ -674,7 +645,7 @@ function reasonFor(
 }
 
 /** Last resort for lines the parser gives up on, such as very long ones. */
-function reasonFromText(command: string, onlyDisasters: boolean): string | null {
+function reasonFromText(command: string): string | null {
   if (
     /\brm\s+(?:-\S+\s+)*["']?(?:\/|~|\$HOME|\$\{HOME\})(?:\/?\*)?["']?\s*(?:$|[;&|)\n])/.test(
       command,
@@ -682,7 +653,7 @@ function reasonFromText(command: string, onlyDisasters: boolean): string | null 
   ) {
     return 'This will permanently delete your home folder or your whole computer.'
   }
-  return !onlyDisasters && /(?:^|[;&|(\n])\s*(?:sudo|doas)\s/.test(command)
+  return /(?:^|[;&|(\n])\s*(?:sudo|doas)\s/.test(command)
     ? ADMIN_REASON
     : null
 }
@@ -755,7 +726,6 @@ export async function guardrailReason(
   cwd: string,
   projectDirs: string[],
   shell: 'bash' | 'powershell' = 'bash',
-  onlyDisasters = false,
 ): Promise<string | null> {
   const userHome = home('')
   // Someone working in ~, or with ~ as a git repo, still wants to be asked
@@ -764,14 +734,13 @@ export async function guardrailReason(
     .map(dir => comparable(dir))
     .filter(dir => !isInside(userHome, dir))
   const commands = await readAllCommands(command, cwd, shell)
-  if (!commands) return reasonFromText(command, onlyDisasters)
+  if (!commands) return reasonFromText(command)
   // A specific reason says more than "runs as administrator"
   for (const cmd of commands) {
-    const reason = reasonFor(cmd, dirs, onlyDisasters)
+    const reason = reasonFor(cmd, dirs)
     if (reason) return reason
   }
-  return !onlyDisasters &&
-    commands.some(cmd => ROOT_WRAPPERS.has(programName(cmd.argv)))
+  return commands.some(cmd => ROOT_WRAPPERS.has(programName(cmd.argv)))
     ? ADMIN_REASON
     : null
 }

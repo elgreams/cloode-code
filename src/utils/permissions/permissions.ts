@@ -1292,18 +1292,19 @@ async function hasPermissionsToUseToolInner(
   }
 
   // 1h. Guardrails: irreversible things that ask even if all of Bash is allowed.
-  // Bypass mode only asks before disasters such as `rm -rf ~`. A rule for the
-  // specific command, e.g. Bash(sudo:*), opts out.
+  // Bypass mode skips them. A rule for the specific command, e.g. Bash(sudo:*),
+  // opts out.
   if (
-    toolPermissionResult.behavior !== 'allow' ||
-    (toolPermissionResult.decisionReason?.type === 'other' &&
-      toolPermissionResult.decisionReason.reason === SANDBOX_AUTO_ALLOW_REASON)
+    !shouldBypassPermissions(appState.toolPermissionContext) &&
+    (toolPermissionResult.behavior !== 'allow' ||
+      (toolPermissionResult.decisionReason?.type === 'other' &&
+        toolPermissionResult.decisionReason.reason ===
+          SANDBOX_AUTO_ALLOW_REASON))
   ) {
     const reason = await getGuardrailReason(
       tool,
       input,
       appState.toolPermissionContext,
-      shouldBypassPermissions(appState.toolPermissionContext),
     )
     if (reason) {
       return {
@@ -1376,7 +1377,6 @@ async function getGuardrailReason(
   tool: Tool,
   input: { [key: string]: unknown },
   context: ToolPermissionContext,
-  onlyDisasters: boolean,
 ): Promise<string | null> {
   const cwd = getCwd()
   const isPowerShell = tool.name === POWERSHELL_TOOL_NAME
@@ -1395,10 +1395,8 @@ async function getGuardrailReason(
         ...context.additionalWorkingDirectories.keys(),
       ],
       isPowerShell ? 'powershell' : 'bash',
-      onlyDisasters,
     )
   }
-  if (onlyDisasters) return null
   if (tool.isMcp || typeof tool.getPath !== 'function') return null
   const path = tool.getPath(input)
   return tool.isReadOnly(input)

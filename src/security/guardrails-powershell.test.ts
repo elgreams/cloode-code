@@ -39,16 +39,6 @@ describe('PowerShell on Windows', () => {
   for (const command of asks) test(`asks: ${command}`, async () => { expect(await ps(command)).not.toBeNull() }, 20_000)
   for (const command of quiet) test(`quiet: ${command}`, async () => { expect(await ps(command)).toBeNull() }, 20_000)
 
-  test('bypass mode asks only before disasters', async () => {
-    const bypass = (command: string) => guardrailReason(command, project, [project], 'powershell', true)
-    for (const command of ['Remove-Item -Recurse -Force ~', R`Remove-Item C:\ -Recurse`, R`rd /s /q C:\Windows`, R`rm -r $HOME\Documents`, R`rm -r 'C:\Program Files'`, 'rm *', 'Format-Volume -DriveLetter D', 'Clear-Disk 1']) {
-      expect([command, (await bypass(command)) !== null]).toEqual([command, true])
-    }
-    for (const command of ['sudo ls', 'Start-Process pwsh -Verb RunAs', R`rm -r C:\other`, 'cat ~/.ssh/id_rsa', 'Add-Content $PROFILE x', R`reg add HKLM\Software\x /v y`, 'schtasks /create /tn x /tr y', 'git push --force']) {
-      expect([command, await bypass(command)]).toEqual([command, null])
-    }
-  }, 60_000)
-
   test('explains itself', async () => {
     expect(await ps('Remove-Item -Recurse -Force ~')).toBe('This will permanently delete your whole home folder.')
     expect(await ps(R`rm -r C:\other`)).toBe('This will permanently delete something outside this project (C:/other).')
@@ -64,7 +54,7 @@ test('Git Bash on Windows understands Windows and /c/ paths', async () => {
   }
 }, 60_000)
 
-test('the PowerShell tool asks in bypass mode, using this computer\'s real paths', async () => {
+test('the PowerShell tool asks unless in bypass mode, using this computer\'s real paths', async () => {
   setSystemForTesting(null)
   ;(await import('../utils/config.js')).enableConfigs()
   const { PowerShellTool } = await import('../tools/PowerShellTool/PowerShellTool.js')
@@ -81,13 +71,14 @@ test('the PowerShell tool asks in bypass mode, using this computer\'s real paths
     } as any, { message: { id: 'x', content: [] } } as any, 'id') as Promise<any>
   const other = join(homedir(), 'cloode-test-folder')
   expect((await run(PowerShellTool, { command: `Remove-Item -Recurse '${other}'` })).behavior).toBe('allow')
-  const ask = await run(PowerShellTool, { command: `Remove-Item -Recurse '${other}'` }, { mode: 'default', alwaysAllowRules: { session: ['PowerShell'] } })
+  const allowed = { mode: 'default', alwaysAllowRules: { session: ['PowerShell'] } }
+  const ask = await run(PowerShellTool, { command: `Remove-Item -Recurse '${other}'` }, allowed)
   expect(ask.behavior).toBe('ask')
   expect(ask.decisionReason.guardrail).toBe(true)
   expect(ask.decisionReason.reason).toContain('outside this project (~/cloode-test-folder)')
   expect((await run(PowerShellTool, { command: `Remove-Item -Recurse '${join(process.cwd(), 'zz-build')}'` })).behavior).toBe('allow')
-  expect((await run(PowerShellTool, { command: 'Remove-Item -Recurse ~' }, { shouldAvoidPermissionPrompts: true })).behavior).toBe('deny')
-  expect((await run(PowerShellTool, { command: 'Remove-Item -Recurse ~' })).behavior).toBe('ask')
+  expect((await run(PowerShellTool, { command: 'Remove-Item -Recurse ~' }, { ...allowed, shouldAvoidPermissionPrompts: true })).behavior).toBe('deny')
+  expect((await run(PowerShellTool, { command: 'Remove-Item -Recurse ~' })).behavior).toBe('allow')
   expect((await run(FileReadTool, { file_path: join(homedir(), '.ssh', 'id_rsa') })).behavior).toBe('allow')
   expect((await run(FileReadTool, { file_path: join(homedir(), 'notes.txt') })).behavior).toBe('allow')
 }, 60_000)

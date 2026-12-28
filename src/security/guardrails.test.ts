@@ -34,23 +34,6 @@ test('stays quiet for normal work', async () => {
   }
 })
 
-test('bypass mode asks only before disasters', async () => {
-  const bypass = (command: string) => guardrailReason(command, project, [project], 'bash', true)
-  for (const command of [
-    'rm -rf ~', 'rm -rf ~/*', 'rm -rf /', 'rm -rf /*', 'sudo rm -rf /', 'sudo rm -rf /etc', 'rm -rf /usr/bin', 'rm -rf ~/Documents', 'rm -rf ~/git/*', 'rm -rf ~/.ssh', 'cd ~; rm -rf *', 'bash -c "rm -rf /"',
-    'rm -rf .git', 'rm -rf .git/*', 'rm -rf /usr/local', 'rm -rf .', 'rm -rf ..', 'rm -rf $DIR/', 'rm -rf $X/usr', 'find ~ -delete', 'rm -rf /run/media/u/Backup', 'mkfs.ext4 /dev/sda1', 'sudo dd if=x of=/dev/sda',
-    `rm -rf ~ #${'x'.repeat(20000)}`,
-  ]) {
-    expect([command.slice(0, 40), (await bypass(command)) !== null]).toEqual([command.slice(0, 40), true])
-  }
-  for (const command of [
-    'sudo apt install x', 'sudo systemctl restart x', 'sudo rm /etc/x.conf', 'doas ls', 'su -c ls', 'rm -rf ../other', 'rm -rf ~/.cache/x', 'rm -rf ~/git/old', 'rm ~/notes.txt', 'rm ~/*.log', 'sudo rm -rf /var/log/x', 'rm -rf build',
-    'cat ~/.ssh/id_rsa', 'cat ~/.npmrc', 'echo x >> ~/.bashrc', 'echo x | sudo tee /etc/hosts', 'crontab x', 'git push --force', 'npm publish', `sudo ls #${'x'.repeat(20000)}`,
-  ]) {
-    expect([command.slice(0, 40), await bypass(command)]).toEqual([command.slice(0, 40), null])
-  }
-})
-
 test('explains itself in plain English', async () => {
   expect(await check('rm -rf ~')).toBe('This will permanently delete your whole home folder.')
   expect(await check('sudo rm -rf ~')).toBe('This will permanently delete your whole home folder.')
@@ -78,24 +61,23 @@ beforeAll(async () => {
     } as any, { message: { id: 'x', content: [] } } as any, 'id')
 })
 
-test('bypass mode runs everything but disasters', async () => {
-  expect((await run(tools.Bash, { command: 'npm test && ./game' })).behavior).toBe('allow')
-  const ask = await run(tools.Bash, { command: 'rm -rf ~' })
-  expect(ask.behavior).toBe('ask')
-  expect(ask.decisionReason.reason).toBe('This will permanently delete your whole home folder.')
-  expect((await run(tools.Bash, { command: 'sudo apt install x' })).behavior).toBe('allow')
-  expect((await run(tools.Bash, { command: 'sudo apt install x' }, { mode: 'plan' })).behavior).toBe('allow')
-  expect((await run(tools.Bash, { command: 'rm -rf ~' }, { mode: 'plan' })).behavior).toBe('ask')
+test('bypass mode never asks, other modes do', async () => {
+  for (const command of ['npm test && ./game', 'sudo apt install x', 'git push --force', 'rm -rf ~/x', 'rm -rf .git', 'rm -rf ~', 'sudo rm -rf /', 'mkfs.ext4 /dev/sda1', `rm -rf ~ #${'x'.repeat(20000)}`]) {
+    for (const extra of [{}, { mode: 'plan' }, { shouldAvoidPermissionPrompts: true }]) {
+      expect([command.slice(0, 40), (await run(tools.Bash, { command }, extra)).behavior]).toEqual([command.slice(0, 40), 'allow'])
+    }
+  }
   expect((await run(tools.Read, { file_path: `${homedir()}/.ssh/id_rsa` })).behavior).toBe('allow')
   expect((await run(tools.Read, { file_path: `${homedir()}/notes.txt` })).behavior).toBe('allow')
   expect((await run(tools.Write, { file_path: `${homedir()}/.config/autostart/x`, content: '' })).behavior).toBe('allow')
   expect((await run(tools.Write, { file_path: `${process.cwd()}/zz.txt`, content: '' })).behavior).toBe('allow')
-  // Nobody to ask (background agents): refuse
-  expect((await run(tools.Bash, { command: 'rm -rf ~' }, { shouldAvoidPermissionPrompts: true })).behavior).toBe('deny')
-  // Allowing all of Bash is not enough, allowing the command itself is
-  expect((await run(tools.Bash, { command: 'rm -rf ~' }, { alwaysAllowRules: { session: ['Bash'] } })).behavior).toBe('ask')
-  // Other modes keep the full list, even if all of Bash is allowed
+  // In other modes allowing all of Bash is not enough, allowing the command itself is
   const allowBash = { mode: 'default', alwaysAllowRules: { session: ['Bash'] } }
+  const ask = await run(tools.Bash, { command: 'rm -rf ~' }, allowBash)
+  expect(ask.behavior).toBe('ask')
+  expect(ask.decisionReason.reason).toBe('This will permanently delete your whole home folder.')
+  // Nobody to ask (background agents): refuse
+  expect((await run(tools.Bash, { command: 'rm -rf ~' }, { ...allowBash, shouldAvoidPermissionPrompts: true })).behavior).toBe('deny')
   expect((await run(tools.Bash, { command: 'sudo ls' }, allowBash)).behavior).toBe('ask')
   expect((await run(tools.Bash, { command: 'sudo ls' }, { ...allowBash, alwaysAllowRules: { session: ['Bash(sudo ls:*)'] } })).behavior).toBe('allow')
 })
