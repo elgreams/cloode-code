@@ -78,7 +78,12 @@ test('the PowerShell tool asks unless in bypass mode, using this computer\'s rea
   expect(ask.decisionReason.reason).toContain('outside this project (~/cloode-test-folder)')
   expect((await run(PowerShellTool, { command: `Remove-Item -Recurse '${join(process.cwd(), 'zz-build')}'` })).behavior).toBe('allow')
   expect((await run(PowerShellTool, { command: 'Remove-Item -Recurse ~' }, { ...allowed, shouldAvoidPermissionPrompts: true })).behavior).toBe('deny')
-  expect((await run(PowerShellTool, { command: 'Remove-Item -Recurse ~' })).behavior).toBe('allow')
+  // The padding is too long for the parser, so this covers the fallback even with pwsh installed
+  for (const command of ['Remove-Item -Recurse ~', 'if ($true) { Remove-Item -Recurse / }', `Get-Date; Remove-Item -Recurse ~ #${'x'.repeat(5000)}`]) {
+    expect([command, (await run(PowerShellTool, { command })).behavior]).toEqual([command, 'allow'])
+    // Denied, or asks when there's no pwsh to parse it
+    expect([command, (await run(PowerShellTool, { command }, { mode: 'default' })).behavior]).not.toEqual([command, 'allow'])
+  }
   expect((await run(FileReadTool, { file_path: join(homedir(), '.ssh', 'id_rsa') })).behavior).toBe('allow')
   expect((await run(FileReadTool, { file_path: join(homedir(), 'notes.txt') })).behavior).toBe('allow')
 }, 60_000)

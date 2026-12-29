@@ -1730,7 +1730,10 @@ function checkPathConstraintsForStatement(
     // hard-DENIES `rm /`, `rm ~`, `rm /etc`, etc. regardless of user config.
     // Port: remove-item (and aliases rm/del/ri/rd/rmdir/erase → resolveToCanonical)
     // on a dangerous path → deny (not ask). User cannot approve system32 deletion.
-    const isRemoval = resolveToCanonical(cmd.name) === 'remove-item'
+    // Bypass mode skips this, as it does for BashTool; deny rules still apply.
+    const isRemoval =
+      resolveToCanonical(cmd.name) === 'remove-item' &&
+      !shouldBypassPermissions(toolPermissionContext)
 
     for (const filePath of paths) {
       // Hard-deny removal of dangerous system paths (/, ~, /etc, etc.).
@@ -1848,7 +1851,9 @@ function checkPathConstraintsForStatement(
       // paths — mirror the main-loop check above. Without this,
       // `if ($true) { Remove-Item / }` routes through nestedCommands and
       // downgrades deny→ask, letting the user approve root deletion.
-      const isRemoval = resolveToCanonical(cmd.name) === 'remove-item'
+      const isRemoval =
+        resolveToCanonical(cmd.name) === 'remove-item' &&
+        !shouldBypassPermissions(toolPermissionContext)
 
       for (const filePath of paths) {
         // Check the RAW path first (pre-realpath); see main-loop comment.

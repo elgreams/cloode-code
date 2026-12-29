@@ -11,6 +11,7 @@ import type {
 } from '../../types/permissions.js'
 import { getCwd } from '../../utils/cwd.js'
 import { isCurrentDirectoryBareGitRepo } from '../../utils/git.js'
+import { shouldBypassPermissions } from '../../utils/permissions/filesystem.js'
 import type { PermissionRule } from '../../utils/permissions/PermissionRule.js'
 import type { PermissionUpdate } from '../../utils/permissions/PermissionUpdateSchema.js'
 import {
@@ -830,7 +831,11 @@ export async function powershellToolHasPermission(
       // regardless of parser availability. Conservative: only positional
       // args (skip -Param tokens); over-deny in degraded state is safe
       // (same deny-downgrade rationale as the sub-command scan above).
-      if (resolveToCanonical(firstTok) === 'remove-item') {
+      // Skipped in bypass mode, like the check in pathValidation.ts.
+      if (
+        resolveToCanonical(firstTok) === 'remove-item' &&
+        !shouldBypassPermissions(toolPermissionContext)
+      ) {
         for (const arg of normalized.split(/\s+/).slice(1)) {
           if (PS_TOKENIZER_DASH_CHARS.has(arg[0] ?? '')) continue
           if (isDangerousRemovalRawPath(arg)) {
