@@ -263,6 +263,7 @@ import { createModelSwitchBreadcrumbs } from 'src/utils/messages.js'
 import { collectContextData } from 'src/commands/context/context-noninteractive.js'
 import { LOCAL_COMMAND_STDOUT_TAG } from 'src/constants/xml.js'
 import {
+  getRawUtilization,
   statusListeners,
   type ClaudeAILimits,
 } from 'src/services/claudeAiLimits.js'
@@ -1154,7 +1155,9 @@ function runHeadlessStreaming(
     if (rateLimitInfo) {
       output.enqueue({
         type: 'rate_limit_event',
-        rate_limit_info: rateLimitInfo,
+        // `windows`: each window's share used, as sent on every response.
+        // `utilization` above only comes past a warning threshold.
+        rate_limit_info: { ...rateLimitInfo, windows: getRawUtilization() },
         uuid: randomUUID(),
         session_id: getSessionId(),
       })

@@ -1317,6 +1317,12 @@ export const SDKRateLimitInfoSchema = lazySchema(() =>
         ])
         .optional(),
       utilization: z.number().optional(),
+      windows: z
+        .record(
+          z.string(),
+          z.object({ utilization: z.number(), resets_at: z.number() }),
+        )
+        .optional(),
       overageStatus: z
         .enum(['allowed', 'allowed_warning', 'rejected'])
         .optional(),
